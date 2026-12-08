@@ -22,12 +22,12 @@ s=rep(s,"stTitle:'LINE STATUS',","stTitle:'LINE STATUS',q_title:'Graphics qualit
 s=rep(s,"stTitle:'STARE LINIE',","stTitle:'STARE LINIE',q_title:'Calitate grafică',q_auto:'Auto',q_high:'Înaltă',q_low:'Scăzută',q_note:'Auto trece pe Scăzută (fără umbre, rezoluție mai mică) dacă dispozitivul este prea lent.',ld_build:'Se construiesc utilajele…',ld_gfx:'Se pregătește grafica…',ld_ready:'Gata',")
 # rebuild: dispose old merged geometry, merge static parts after building, measure build time
 s=rep(s,"  buildLine();if(xray)applyXray();setHoods(hoodsOpen);buildTags();ui(true);}",
-        "  const _t0=performance.now();disposeFrozen();LODS.length=0;BI.reset();\n  buildLine();if(xray)applyXray();setHoods(hoodsOpen);buildTags();freezeLine();\n  PerfHUD.build=performance.now()-_t0;ShadowSched.force=true;RenderGate.dirty=true;ui(true);}")
+        "  const _t0=performance.now();disposeFrozen();LODS.length=0;\n  buildLine();if(xray)applyXray();setHoods(hoodsOpen);buildTags();freezeLine();\n  PerfHUD.build=performance.now()-_t0;ShadowSched.force=true;RenderGate.dirty=true;ui(true);}")
 # hood animation finishes instantly when covers are set during a rebuild (no extra frames needed)
 # main loop: camera change detection, gated rendering, shadow scheduling, quality sampling
 s=rep(s,"renderer.shadowMap.autoUpdate=false;\nconst clock","renderer.shadowMap.autoUpdate=false;\nlet _blink=null,_prevRendered=false,_lastT=performance.now(),_lodT=0,_monKey='';\nconst clock")
 s=rep(s,"  controls.update();const dist=","  const camMoved=controls.update();const dist=")
-s=rep(s,"  const [W,H]=SMT.size();renderer.setViewport(0,0,W,H);renderer.clear();renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);\n  if(showTags)tags",
+s=rep(s,"  const [W,H]=SMT.size();PANELS.update();renderer.setViewport(0,0,W,H);renderer.clear();renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);\n  if(showTags)tags",
 """  const hoodMoving=MACH.some(m=>m.hoods.some(h=>Math.abs(h.target-h.open)>.002));
   const simLive=dt>0&&((started&&!hold&&!runDone)||svc.length>0);
   const bl=(ls==='st_judge'||R)?blink:null;if(bl!==_blink){_blink=bl;RenderGate.dirty=true;}
@@ -35,7 +35,7 @@ s=rep(s,"  const [W,H]=SMT.size();renderer.setViewport(0,0,W,H);renderer.clear()
   const need=RenderGate.dirty||simLive||hoodMoving||camMoved||!!tween||!!follow||ShadowSched.pending||ShadowSched.force;
   const _now=performance.now(),realDt=Math.min(1,(_now-_lastT)/1000);_lastT=_now;
   const [W,H]=SMT.size();
-  if(need){BI.update();ShadowSched.update(shadowSig(),performance.now()/1000);renderer.setViewport(0,0,W,H);renderer.clear();renderer.render(scene,camera);RenderGate.dirty=false;RenderGate.frames++;
+  if(need){PANELS.update();ShadowSched.update(shadowSig(),performance.now()/1000);renderer.setViewport(0,0,W,H);renderer.clear();renderer.render(scene,camera);RenderGate.dirty=false;RenderGate.frames++;
     if(_prevRendered)Quality.sample(realDt);}else RenderGate.skipped++;
   PerfHUD.frame(realDt,need&&_prevRendered);_prevRendered=need;
   if(need&&showTags)tags""")
@@ -44,9 +44,9 @@ s=rep(s,"  if(AOI_.A&&(AOI_._mt=(AOI_._mt||0)+rdt)>.4){AOI_._mt=0;drawAoiMonitor
 # hooks for tests, then the loading sequence instead of a blocking start
 s=rep(s,"  ff:s=>{","  get perf(){return{calls:PerfHUD.calls,tris:renderer.info.render.triangles,programs:renderer.info.programs.length,frames:RenderGate.frames,skipped:RenderGate.skipped,build:PerfHUD.build,quality:Quality.level,mode:Quality.mode};},\n  setQuality:m=>Quality.set(m),ready:false,\n  ff:s=>{")
 s=rep(s,"i18nDom();rebuild();\nframe();","boot();")
-s=rep(s,"const views={over:()=>flyTo([400,4300,8600],[0,700,-200]),","const views={over:()=>flyTo(overPos(),[0,700,-200]),")
+s=rep(s,"const views={over:()=>flyTo([700,7600,11200],[600,300,-400]),","const views={over:()=>flyTo(overPos(),[600,300,-400]),")
 V2=rd(os.path.join(D,'sort_v2_tail.js'))
-app="'use strict';\n"+s+"\n"+V2
+app="'use strict';\n"+rd(os.path.join(SRC,'people.js'))+rd(os.path.join(SRC,'panels.js'))+rd(os.path.join(SRC,'floor.js'))+s+"\n"+V2
 
 # ---------------- files ----------------
 for a,b in [(('build','three.min.js'),'three.min.js'),(('examples','js','controls','OrbitControls.js'),'OrbitControls.js'),(('examples','js','utils','BufferGeometryUtils.js'),'BufferGeometryUtils.js')]:
@@ -56,7 +56,7 @@ open(os.path.join(OUT,'lib','smt-core.js'),'w',encoding='utf-8').write(core)
 open(os.path.join(OUT,'app.js'),'w',encoding='utf-8').write(app)
 
 LIBS='<script src="lib/three.min.js"></script>\n<script src="lib/OrbitControls.js"></script>\n<script src="lib/BufferGeometryUtils.js"></script>\n'
-js=("<script>window.SMT_CFG={shadow:3600,shadowFar:16000,shadowMap:2048,maxDist:22000,esd:10600,contact:[11000,2800]};"
+js=("<script>window.SMT_CFG={shadow:5600,shadowFar:20000,shadowMap:2048,maxDist:22000,esd:10600,contact:[11000,2800]};"
     "if(innerWidth<820&&(function(){try{return localStorage.getItem('smt-side')===null;}catch(e){return true;}})())document.getElementById('side').classList.add('min');</script>\n"
     '<script src="lib/smt-core.js"></script>\n<script src="app.js"></script>')
 quality=('<div class="sec"><h3 data-t="q_title">Graphics quality</h3><div class="seg2 segQ"><button data-q="auto" data-t="q_auto">Auto</button><button data-q="high" data-t="q_high">High</button><button data-q="low" data-t="q_low">Low</button></div>'

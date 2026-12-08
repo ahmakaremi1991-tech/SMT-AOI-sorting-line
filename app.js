@@ -1,4 +1,297 @@
 'use strict';
+/* ===================================================================
+   PEOPLE — low-poly workers that walk, carry magazines and work.
+   makePerson(o): o.kind 'handler' (strong build, blue work shirt) or
+   'tech' (quality technician, lab coat, glasses).  Units mm, y up.
+   p.x, p.z, p.yaw (0 = facing +z), p.mode 'walk' | 'idle' | 'work' | 'type',
+   p.carry: an Object3D held in front at chest height (or null).
+   updatePerson(p, dt) poses the limbs; walkPath(p, pts, speed) is a coroutine.
+   =================================================================== */
+const PM_={skin:std(0xd9a07a,.7),hair:std(0x2b2018,.8),shoe:std(0x1b1d20,.6),
+  shirt:std(0x2f63b8,.75),trouser:std(0x2c3440,.8),vest:std(0xf2c400,.6),
+  coat:std(0xf1f3f5,.75),techTrouser:std(0x3a3f47,.8),glass:std(0x101418,.2,.6),badge:std(0xffffff,.5)};
+function _cyl(par,r1,r2,h,mat,y,o={}){const m=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,h,o.seg||12),mat);m.position.y=y;m.castShadow=true;if(o.sx)m.scale.x=o.sx;if(o.sz)m.scale.z=o.sz;par.add(m);return m;}
+function _box(par,w,h,d,mat,x,y,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);m.castShadow=true;par.add(m);return m;}
+function _sph(par,r,mat,x,y,z,s=[1,1,1]){const m=new THREE.Mesh(new THREE.SphereGeometry(r,14,10),mat);m.position.set(x,y,z);m.scale.set(...s);m.castShadow=true;par.add(m);return m;}
+function makePerson(o){
+  const strong=o.kind==='handler',S=strong?1.12:0.96;                  // handler: broad shoulders, thick arms
+  const g=new THREE.Group(),body=new THREE.Group();g.add(body);
+  const top=strong?PM_.shirt:PM_.coat,legM=strong?PM_.trouser:PM_.techTrouser;
+  const hipY=930,shW=(strong?250:190)*S,legR=(strong?78:62);
+  // legs: hip pivot -> thigh, knee pivot -> shin, foot
+  const leg=s=>{const hip=new THREE.Group();hip.position.set(s*(strong?105:85),hipY,0);body.add(hip);
+    _cyl(hip,legR,legR*.85,440,legM,-220);const knee=new THREE.Group();knee.position.y=-440;hip.add(knee);
+    _cyl(knee,legR*.85,legR*.7,430,legM,-215);_box(knee,legR*1.6,70,260,PM_.shoe,0,-450,45);return{hip,knee};};
+  const L=leg(-1),R=leg(1);
+  // torso (chest wider than waist for the strong build), coat tail for the technician
+  const torso=new THREE.Group();torso.position.y=hipY;body.add(torso);
+  _cyl(torso,shW*.95,shW*.78,560,top,300,{sz:strong?.62:.58});
+  _sph(torso,shW*.98,top,0,560,0,[1,.42,strong?.64:.6]);                // shoulders
+  if(!strong)_cyl(torso,shW*.82,shW*.9,330,top,-120,{sz:.6});           // lab coat below the waist
+  else{_box(torso,shW*1.65,60,30,PM_.vest,0,430,shW*.6);_box(torso,70,45,8,PM_.badge,-shW*.45,470,shW*.62);}  // high-vis band + badge
+  _box(torso,shW*1.5,70,shW*1.05,legM,0,10,0);                           // belt / hips
+  // neck + head
+  const head=new THREE.Group();head.position.y=640;torso.add(head);
+  _cyl(head,52,58,90,PM_.skin,0);_sph(head,105,PM_.skin,0,140,8,[.92,1.08,1]);_sph(head,108,PM_.hair,0,175,-12,[.95,.75,1]);
+  if(!strong){_box(head,150,26,10,PM_.glass,0,150,98);}
+  // arms: shoulder pivot -> upper arm, elbow pivot -> forearm, hand
+  const arm=s=>{const sh=new THREE.Group();sh.position.set(s*(shW+ (strong?40:30)),590,0);torso.add(sh);
+    const ar=strong?62:46;_cyl(sh,ar,ar*.85,320,top,-160);const el=new THREE.Group();el.position.y=-320;sh.add(el);
+    _cyl(el,ar*.85,ar*.7,290,strong?PM_.skin:top,-145);_sph(el,ar*.95,PM_.skin,0,-320,0);return{sh,el};};
+  const AL=arm(-1),AR=arm(1);
+  const hold=new THREE.Group();hold.position.set(0,640,330);g.add(hold);   // carried items sit here
+  mergeLimbs(g);
+  const p={kind:o.kind,g,body,torso,head,L,R,AL,AR,hold,x:o.x||0,z:o.z||0,yaw:o.yaw||0,yawT:o.yaw||0,mode:'idle',phase:0,carry:null,name:o.name,status:'',work:o.work||'bench'};
+  return p;}
+/* one mesh per rigid body part: the part's meshes are merged and keep their colours as vertex colours */
+const PERSON_MAT=std(0xffffff,.7,.05,{vertexColors:true});
+function mergeLimbs(root){const groups=[];root.traverse(o=>{if(!o.isMesh&&o.children.some(c=>c.isMesh))groups.push(o);});
+  for(const G of groups){const ms=G.children.filter(c=>c.isMesh);if(!ms.length)continue;
+    const geos=ms.map(m=>{m.updateMatrix();const g=m.geometry.index?m.geometry.toNonIndexed():m.geometry.clone();g.applyMatrix4(m.matrix);
+      for(const k of Object.keys(g.attributes))if(k!=='position'&&k!=='normal')g.deleteAttribute(k);
+      const c=m.material.color,n=g.attributes.position.count,a=new Float32Array(n*3);for(let i=0;i<n;i++){a[i*3]=c.r;a[i*3+1]=c.g;a[i*3+2]=c.b;}g.setAttribute('color',new THREE.BufferAttribute(a,3));return g;});
+    const mg=BGU.mergeBufferGeometries(geos,false);geos.forEach(g=>g.dispose());if(!mg)continue;
+    ms.forEach(m=>G.remove(m));const mm=new THREE.Mesh(mg,PERSON_MAT);mm.castShadow=true;mm.receiveShadow=true;G.add(mm);}}
+function setCarry(p,obj){if(p.carry&&p.carry.parent===p.hold)p.hold.remove(p.carry);p.carry=obj||null;
+  if(obj){p.hold.add(obj);obj.position.set(0,0,0);obj.rotation.set(0,0,0);}}
+function updatePerson(p,dt){
+  // turn smoothly towards the walking direction
+  let d=p.yawT-p.yaw;while(d>PI)d-=2*PI;while(d<-PI)d+=2*PI;p.yaw+=d*Math.min(1,dt*8);
+  p.g.position.set(p.x,0,p.z);p.g.rotation.y=p.yaw;
+  const carry=!!p.carry,m=p.mode;let lh=0,rh=0,lk=0,rk=0,la=0,ra=0,le=0,re=0,bob=0,lean=0,headX=0;
+  if(m==='walk'){p.phase+=dt*(carry?6.2:7.2);const s=Math.sin(p.phase),c=Math.cos(p.phase);
+    lh=.42*s;rh=-.42*s;lk=Math.max(0,-c)*.65;rk=Math.max(0,c)*.65;bob=Math.abs(c)*18;la=-.35*s;ra=.35*s;le=-.25;re=-.25;lean=.06;}
+  else if(m==='work'){p.phase+=dt*2.2;const s=Math.sin(p.phase);la=-.95+.18*s;ra=-1.05-.18*s;le=-.9;re=-.85;lean=.22;headX=.32;}   // hands busy on a bench
+  else if(m==='type'){p.phase+=dt*9;const s=Math.sin(p.phase);la=-.7+.05*s;ra=-.7-.05*s;le=-.95;re=-.95;lean=.12;headX=.12;}
+  else{p.phase+=dt*1.2;bob=Math.sin(p.phase)*3;la=.05;ra=-.05;}
+  if(carry){la=-.95;ra=-.95;le=-.75;re=-.75;}                               // both hands hold the magazine
+  p.L.hip.rotation.x=lh;p.R.hip.rotation.x=rh;p.L.knee.rotation.x=lk;p.R.knee.rotation.x=rk;
+  p.AL.sh.rotation.x=la;p.AR.sh.rotation.x=ra;p.AL.el.rotation.x=le;p.AR.el.rotation.x=re;
+  p.AL.sh.rotation.z=-.08;p.AR.sh.rotation.z=.08;
+  p.body.position.y=bob;p.torso.rotation.x=lean;p.head.rotation.x=headX;}
+/* walk along waypoints [[x,z],…]; speed mm/s (sim time); abort(): stop early */
+function* walkPath(p,pts,speed=1250,abort){
+  for(const [tx,tz] of pts){p.mode='walk';
+    while(true){const dx=tx-p.x,dz=tz-p.z,dd=Math.hypot(dx,dz);if(dd<1)break;if(abort&&abort())return false;
+      p.yawT=Math.atan2(dx,dz);const dt=yield FRAME,st=Math.min(dd,speed*dt);p.x+=dx/dd*st;p.z+=dz/dd*st;}}
+  p.mode='idle';return true;}
+function* faceTo(p,yaw,t=.35){p.yawT=yaw;yield t;}
+/* ===================================================================
+   PANELS — every panel is an assembled PCB (all SMT components), drawn
+   with instancing so 100+ panels cost a few draw calls:
+   - FULL: board + all component meshes, for panels on the conveyors
+   - LITE: board + one box per component (vertex colours), for panels in
+     magazines, on racks or carried (the parts are barely visible there)
+   The per-panel meshes from newBoard() stay hidden; their transforms
+   drive the instances.  PANELS.reset() after each rebuild, PANELS.update()
+   before each render.
+   =================================================================== */
+const PANELS=(function(){
+  const KINDCOL={chip:0x8a7a62,led:0x42c86a,ic:0x3b4250,ecap:0xb8c0c8,tant:0xd9a12a,conn:0x15171a};
+  let lite=null;
+  function liteGeo(){if(lite)return lite;const parts=[];const c=new THREE.Color(),q=new THREE.Quaternion(),Y=new THREE.Vector3(0,1,0),M4=new THREE.Matrix4();
+    KIT.places.forEach(p=>{const i=p.info||{},w=Math.max(.6,i.w||1),d=Math.max(.6,i.d||1),h=Math.max(.4,i.h||.8);
+      const gb=new THREE.BoxGeometry(w,h,d).toNonIndexed();gb.deleteAttribute('uv');
+      M4.compose(new THREE.Vector3(p.x,BT+h/2,p.z),q.setFromAxisAngle(Y,p.rot||0),new THREE.Vector3(1,1,1));gb.applyMatrix4(M4);
+      c.setHex(KINDCOL[i.kind]||0x6b6f76);const n=gb.attributes.position.count,col=new Float32Array(n*3);for(let k=0;k<n;k++){col[k*3]=c.r;col[k*3+1]=c.g;col[k*3+2]=c.b;}
+      gb.setAttribute('color',new THREE.BufferAttribute(col,3));parts.push(gb);});
+    lite=BGU.mergeBufferGeometries(parts,false);parts.forEach(g=>g.dispose());return lite;}
+  const liteMat=std(0xffffff,.6,.05,{vertexColors:true});
+  // full component meshes relative to the board's inner group
+  const full=KIT.compsAll.children.filter(m=>m.isMesh).map(m=>{m.updateMatrix();return{geo:m.geometry,mat:m.material,M:m.matrix.clone()};});
+  let base=null,sets=null;const MAXF=48,MAXL=320,_b=new THREE.Matrix4(),_m=new THREE.Matrix4(),OFF=new THREE.Matrix4();
+  const mk=(geo,mat,n)=>{const im=new THREE.InstancedMesh(geo,mat,n);im.count=0;im.castShadow=false;im.receiveShadow=true;im.frustumCulled=false;im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);boardsG.add(im);return im;};
+  function reset(){if(sets)[...sets.board,...sets.full,sets.lite].forEach(im=>{im.parent&&im.parent.remove(im);im.dispose();});sets=null;base=null;}
+  function adopt(b){const ps=[];b.piv.traverse(o=>{if(o.isMesh&&o!==b.dec)ps.push(o);});ps.forEach(o=>o.visible=false);b.parts=ps;b.g.traverse(o=>{o.castShadow=false;});
+    if(!sets){base=ps;OFF.makeTranslation(0,-BT/2,0);
+      sets={board:ps.map(o=>mk(o.geometry,o.material,MAXF+MAXL)),full:full.map(f=>mk(f.geo,f.mat,MAXF)),lite:mk(liteGeo(),liteMat,MAXL)};}}
+  const _c=new THREE.Vector3(),NEAR2=3500*3500;   // full components only for panels within 3.5 m of the camera
+  function update(){if(!sets)return;let nb=0,nf=0,nl=0;camera.getWorldPosition(_c);
+    for(const b of boards){if(!b.alive||!b.parts||!b.g.parent)continue;let vis=b.g.visible;if(!vis)continue;
+      b.g.updateMatrixWorld(true);
+      if(nb<MAXF+MAXL)b.parts.forEach((o,k)=>sets.board[k]&&sets.board[k].setMatrixAt(nb,o.matrixWorld));nb++;
+      _b.multiplyMatrices(b.piv.matrixWorld,OFF);
+      const inMag=b.inMag||b.off;b.dec.visible=!inMag&&b.marked;const near=b.g.position.distanceToSquared(_c)<NEAR2;
+      if(!inMag&&near&&nf<MAXF){for(let k=0;k<full.length;k++){_m.multiplyMatrices(_b,full[k].M);sets.full[k].setMatrixAt(nf,_m);}nf++;}
+      else if(nl<MAXL){sets.lite.setMatrixAt(nl,_b);nl++;}}
+    sets.board.forEach(im=>{im.count=Math.min(nb,MAXF+MAXL);im.visible=im.count>0;im.instanceMatrix.needsUpdate=true;});
+    sets.full.forEach(im=>{im.count=nf;im.visible=nf>0;im.instanceMatrix.needsUpdate=true;});sets.lite.count=nl;sets.lite.visible=nl>0;sets.lite.instanceMatrix.needsUpdate=true;}
+  return{reset,adopt,update,get stats(){return sets?{board:sets.board.length,full:sets.full.length}:null;}};})();
+const _newBoardBare=newBoard;newBoard=function(l){const b=_newBoardBare(l);PANELS.adopt(b);return b;};
+/* ===================================================================
+   FLOOR — everything around the sorting line (owner's layout, slide 2):
+   magazine racks (Pentru sortare, Sortat, empty magazines, defect line),
+   the analysis room (remote PC, microscope bench, defect rack), a simplified
+   SMT line where the handler works, magazines that are off the machines,
+   the walking routes and the jobs of the handler and the quality technician.
+   Loaded before sort.js; uses its globals only inside functions.
+   =================================================================== */
+const MAGCOL={164:['#16181c','#ffffff'],175:['#f2c400','#111111'],190:['#1f9e55','#ffffff'],212:['#1e6fd9','#ffffff']};   // magazine label colour by width
+const AZB=-1450,AZF=1150,EXW=3150,WALK=1250;     // walking aisles: behind the line, in front of it, at both ends; walking speed mm/s
+let FLOOR=null,MAGROOT=null,RK={},LOC={},HAND=null,TECH=null,HQ=[],HACT=null,JUDGE={req:false,atPC:false},OFFMAGS=[],SPAREUSED=0,PEOPLE=[];
+const _fv=new THREE.Vector3(),_fq=new THREE.Quaternion(),_fe=new THREE.Euler();
+
+/* ---------- walking routes: a rectangle of aisles around the line ---------- */
+function perimPath(a,b){const W=2*EXW,H=AZF-AZB,P=2*(W+H);
+  const pos=([x,z])=>Math.abs(z-AZB)<2?x+EXW:Math.abs(x-EXW)<2?W+(z-AZB):Math.abs(z-AZF)<2?W+H+(EXW-x):2*W+H+(AZF-z);
+  const C=[[0,[-EXW,AZB]],[W,[EXW,AZB]],[W+H,[EXW,AZF]],[2*W+H,[-EXW,AZF]]];
+  const sa=pos(a),sb=pos(b),fw=((sb-sa)%P+P)%P,out=[];
+  if(fw<=P-fw){const list=C.map(c=>[((c[0]-sa)%P+P)%P,c[1]]).filter(c=>c[0]>0&&c[0]<fw).sort((p,q)=>p[0]-q[0]);list.forEach(c=>out.push(c[1]));}
+  else{const bw=P-fw,list=C.map(c=>[((sa-c[0])%P+P)%P,c[1]]).filter(c=>c[0]>0&&c[0]<bw).sort((p,q)=>p[0]-q[0]);list.forEach(c=>out.push(c[1]));}
+  return out;}
+const mkLoc=(entry,approach,yaw)=>({entry,approach,yaw});
+function route(from,to){if(from===to)return[];
+  const back=from.approach.slice(0,-1).reverse();
+  return [...back,from.entry,...perimPath(from.entry,to.entry),to.entry,...to.approach];}
+const inRoom=p=>p.x>-3000&&p.x<-200&&p.z>1700&&p.z<4000;
+function* goTo(p,loc,abort){const ok=yield* walkPath(p,route(p.loc,loc),WALK,abort);
+  if(ok){p.loc=loc;if(loc.yaw!=null)p.yawT=loc.yaw;}
+  else p.loc=mkLoc(LOC.door.entry,[[-1600,1900],[p.x,p.z]],null);   // only stops inside the room
+  return ok;}
+
+/* ---------- magazines that are not in a machine ---------- */
+function newMag(boards){const g=magMesh(MAGROOT,1);const m={g,boards:boards||new Array(MG.slots).fill(null)};OFFMAGS.push(m);return m;}
+function dropMag(m){const i=OFFMAGS.indexOf(m);if(i>=0)OFFMAGS.splice(i,1);if(m.g.parent)m.g.parent.remove(m.g);}
+function offMagBoards(){for(const m of OFFMAGS){m.g.updateMatrixWorld(true);m.g.getWorldQuaternion(_fq);const yaw=_fe.setFromQuaternion(_fq,'YXZ').y;
+  m.boards.forEach((b,k)=>{if(!b)return;_fv.set(0,MG.base+k*MG.pitch,0);m.g.localToWorld(_fv);b.x=_fv.x;b.z=_fv.z;b.dy=_fv.y-CONV_Y;b.g.rotation.y=yaw;b.inMag=true;b.off=true;});}}
+function slotWorld(mach,i,v=new THREE.Vector3()){mach.magG[i].updateMatrixWorld(true);return mach.magG[i].getWorldPosition(v);}
+function takeFromMachine(mach,i){const mg=mach.mags[i],m=newMag(mg.boards);mg.boards=new Array(MG.slots).fill(null);mg.present=false;
+  const v=slotWorld(mach,i);m.g.position.copy(v);return m;}
+function putIntoMachine(mach,i,m){const mg=mach.mags[i];mg.boards=m.boards;mg.present=true;
+  mg.boards.forEach(b=>{if(b){b.off=false;b.g.rotation.y=0;}});dropMag(m);}
+/* move a magazine in a straight line (into a hand, a rack or a machine) */
+function* moveMag(m,to,yawTo,dur){const g=m.g;g.updateMatrixWorld(true);const from=g.getWorldPosition(new THREE.Vector3());
+  g.getWorldQuaternion(_fq);const y0=_fe.setFromQuaternion(_fq,'YXZ').y;if(g.parent!==MAGROOT){MAGROOT.add(g);}g.rotation.set(0,y0,0);
+  let d=yawTo-y0;while(d>PI)d-=2*PI;while(d<-PI)d+=2*PI;
+  yield* tw(dur,k=>{const e=ease(k);g.position.lerpVectors(from,to,e);g.position.y+=Math.sin(k*PI)*60;g.rotation.y=y0+d*e;});}
+const handWorld=p=>{p.g.updateMatrixWorld(true);return p.hold.getWorldPosition(new THREE.Vector3());};
+function* pickUp(p,m,dur=.6){yield* moveMag(m,handWorld(p),p.yaw,dur);setCarry(p,m.g);p.carryMag=m;}
+function* putDown(p,to,yaw,dur=.6){const m=p.carryMag;m.g.updateMatrixWorld(true);const w=m.g.getWorldPosition(new THREE.Vector3());
+  setCarry(p,null);MAGROOT.add(m.g);m.g.position.copy(w);m.g.rotation.set(0,p.yaw,0);p.carryMag=null;yield* moveMag(m,to,yaw,dur);return m;}
+
+/* ---------- racks: shelves with numbered places, facing the aisle they are served from ---------- */
+function makeRack(key,title,sub,col,x0,zf,face,cols,tiers,via){
+  const g=new THREE.Group();FLOOR.add(g);const L=cols*430+60,D=450,zc=zf-face*D/2,H=tiers*650+120,mt=M.steel,sh=std(0x5d646d,.6,.4);
+  [[x0+15,zf-face*15],[x0+L-15,zf-face*15],[x0+15,zf-face*(D-15)],[x0+L-15,zf-face*(D-15)]].forEach(p=>box(g,30,H,30,mt,p[0],H/2,p[1]));
+  for(let t=0;t<tiers;t++)box(g,L,24,D,sh,x0+L/2,28+t*650,zc);
+  box(g,L,60,8,std(new THREE.Color(col).getHex(),.5),x0+L/2,H-30,zf+face*4,NOSH);
+  label(g,title,Math.min(L-40,1400),130,x0+L/2,H+90,zf-face*4,{bg:col,fg:'#ffffff',pw:1400,size:.5,weight:'900',ry:face>0?0:PI});
+  label(g,sub,Math.min(L-40,1400),55,x0+L/2,H+7,zf-face*4,{bg:'#1d2128',fg:'#dfe8f5',pw:1400,size:.55,ry:face>0?0:PI});
+  const fl=new THREE.Mesh(new THREE.PlaneGeometry(L+300,D+700),new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.16,depthWrite:false}));fl.rotation.x=-PI/2;fl.position.set(x0+L/2,2,zc+face*230);g.add(fl);
+  const R={key,cols,tiers,slots:new Array(cols*tiers).fill(null),
+    pos:i=>new THREE.Vector3(x0+30+215+(i%cols)*430,40+Math.floor(i/cols)*650,zc),
+    loc:i=>{const x=x0+30+215+(i%cols)*430,s=zf+face*260;return via?mkLoc(via.entry,[...via.path,[x,via.z],[x,s]],face>0?PI:0):mkLoc([x,face>0?AZB:AZF],[[x,s]],face>0?PI:0);},
+    // shelves are used from waist height first (middle, then top, then the floor shelf)
+    order:[1,2,0].filter(t=>t<tiers).flatMap(t=>Array.from({length:cols},(_,c)=>t*cols+c)),
+    first:()=>{const i=R.order.find(i=>R.slots[i]);return i===undefined?-1:i;},free:()=>{const i=R.order.find(i=>!R.slots[i]);return i===undefined?-1:i;},count:()=>R.slots.filter(Boolean).length};
+  RK[key]=R;return R;}
+function putRack(R,i,m){R.slots[i]=m;m.g.position.copy(R.pos(i));m.g.rotation.set(0,0,0);}
+
+/* ---------- analysis room ---------- */
+function buildRoom(){const g=new THREE.Group();FLOOR.add(g);const X0=-3000,X1=-200,Z0=1700,Z1=4000,H=2400;
+  const fl=new THREE.Mesh(new THREE.PlaneGeometry(X1-X0,Z1-Z0),std(0xc9d2dc,.85,0));fl.rotation.x=-PI/2;fl.position.set((X0+X1)/2,3,(Z0+Z1)/2);fl.receiveShadow=true;g.add(fl);
+  const glass=new THREE.MeshStandardMaterial({color:0x9db4c8,roughness:.05,metalness:.2,transparent:true,opacity:.18,depthWrite:false,side:THREE.DoubleSide}),fr=std(0x8d959e,.45,.6);
+  const wall=(x0,z0,x1,z1)=>{const L=Math.hypot(x1-x0,z1-z0),a=Math.atan2(z1-z0,x1-x0),cx=(x0+x1)/2,cz=(z0+z1)/2;
+    const p=new THREE.Mesh(new THREE.PlaneGeometry(L,H-100),glass);p.position.set(cx,(H-100)/2+50,cz);p.rotation.y=-a;p.renderOrder=5;g.add(p);
+    box(g,L,40,40,fr,cx,H,cz,{ry:-a});box(g,L,60,50,fr,cx,30,cz,{ry:-a});
+    for(let s=0;s<=L;s+=1000){const t=Math.min(s,L)/L;box(g,40,H,40,fr,lerp(x0,x1,t),H/2,lerp(z0,z1,t));}};
+  wall(X0,Z0,-1950,Z0);wall(-1250,Z0,X1,Z0);wall(X1,Z0,X1,Z1);wall(X1,Z1,X0,Z1);wall(X0,Z1,X0,Z0);
+  box(g,700,50,50,fr,-1600,H,Z0);                                                     // door header (open doorway)
+  label(g,T('z_room'),1300,140,-1600,H+120,Z0-30,{bg:'#c8202a',fg:'#fff',pw:1400,size:.5,weight:'900'});
+  // microscope bench along the back wall
+  const tbl=std(0xe8eaec,.5,.05),dk=std(0x2b2f36,.5,.3),bx=-2000,bz=3650;
+  box(g,1500,40,700,tbl,bx,880,bz);[[-700,-300],[700,-300],[-700,300],[700,300]].forEach(p=>box(g,40,860,40,fr,bx+p[0],430,bz+p[1]));
+  box(g,260,30,220,dk,bx,915,bz+60);cyl(g,22,22,320,dk,bx,1080,bz+120);box(g,90,140,200,dk,bx,1230,bz+40);cyl(g,26,18,120,std(0x101418,.2,.6),bx,1160,bz-40,{rx:.6});   // stereo microscope
+  cyl(g,8,8,520,fr,bx+450,1150,bz+200);box(g,240,40,120,dk,bx+450,1410,bz+120);                                              // inspection lamp
+  box(g,380,8,280,std(0x0f5a31,.6),bx-430,904,bz-60);                                                                        // a panel under inspection
+  box(g,460,460,60,std(0x3a3f47,.7),bx+700,470,bz-650);box(g,460,60,460,std(0x3a3f47,.7),bx+700,450,bz-480);                       // chair
+  // remote PC desk (same screen as the AOI)
+  const px=-2450,pz=2050;box(g,1000,40,600,tbl,px,760,pz);[[-450,-250],[450,-250],[-450,250],[450,250]].forEach(p=>box(g,40,740,40,fr,px+p[0],370,pz+p[1]));
+  box(g,620,400,40,dk,px,1110,pz-120);cyl(g,18,18,160,dk,px,860,pz-150);box(g,420,14,150,std(0xe6e8ea,.5),px,790,pz+120);
+  const scr=new THREE.Mesh(new THREE.PlaneGeometry(580,362),new THREE.MeshBasicMaterial({map:AOI_.A.monTex,toneMapped:false}));scr.position.set(px,1110,pz-98);g.add(scr);
+  label(g,T('z_pc'),520,60,px,1360,pz-120,{bg:'#1e6fd9',fg:'#fff',pw:700,size:.55});
+  // defect magazines after sorting: rack along the right part of the back wall
+  makeRack('room',T('z_roomRack'),T('z_roomRack2'),'#c8202a',-1180,3500,-1,2,3,{entry:[-1600,AZF],path:[[-1600,1900]],z:3000});
+  LOC.door=mkLoc([-1600,AZF],[[-1600,1900]],0);
+  LOC.bench=mkLoc([-1600,AZF],[[-1600,1900],[bx,3000]],0);LOC.pc=mkLoc([-1600,AZF],[[-1600,1900],[px,2650]],PI);}
+
+/* ---------- simplified SMT line (where the handler normally works) ---------- */
+function buildOtherLine(){const g=new THREE.Group();FLOOR.add(g);const z=-3800,body=std(0xdfe3e7,.55,.05),band=std(0x1e6fd9,.5);let x=3700;
+  [['PRINTER',1180],['SPI',1000],['PLACEMENT',1300],['PLACEMENT',1300],['REFLOW',2400],['AOI',1250]].forEach(([n,L])=>{
+    box(g,L-30,1450,1200,body,x+L/2,725+75,z);box(g,L-30,90,8,band,x+L/2,1150,z+604,NOSH);
+    label(g,n,Math.min(L-100,700),70,x+L/2,1150,z+609,{bg:'#1e6fd9',fg:'#fff',pw:900,size:.6,weight:'900'});
+    box(g,L,8,320,std(0x2b2f36,.6,.3),x+L/2,950,z,NOSH);x+=L;});
+  label(g,T('z_other'),1800,150,6000,1900,z+609,{bg:'#3a3f47',fg:'#fff',pw:1600,size:.45,weight:'900'});
+  LOC.hHome=mkLoc([EXW,AZB],[[3900,AZB],[4300,-2950]],PI);}
+
+/* ---------- build everything around the line ---------- */
+function buildFloor(){
+  FLOOR=new THREE.Group();scene.add(FLOOR);MAGROOT=new THREE.Group();scene.add(MAGROOT);RK={};LOC={};OFFMAGS=[];HQ=[];HACT=null;JUDGE={req:false,atPC:false};SPAREUSED=0;
+  const viaL={entry:[-EXW,AZB],path:[[-EXW,-2350]],z:-2350},viaR={entry:[EXW,AZB],path:[[EXW,-2350]],z:-2350};
+  makeRack('pentru','PENTRU SORTARE',T('z_in'),'#1e6fd9',-2900,-1750,1,6,3);
+  makeRack('sortat','SORTAT',T('z_out'),'#1f9e55',-2900,-2600,1,6,3,viaL);
+  makeRack('defect',T('z_def'),T('z_def2'),'#c8202a',260,-1750,1,6,3);
+  makeRack('empty',T('z_empty'),T('z_empty2'),'#5b7fa8',260,-2600,1,6,3,viaR);
+  // spare empty magazines (only used if the empty-magazine area runs out)
+  {const g=new THREE.Group();FLOOR.add(g);box(g,520,500,520,std(0x4a5058,.6,.3),3450,250,-2150);label(g,T('z_spare'),600,70,3450,620,-1885,{bg:'#5b7fa8',fg:'#fff',pw:800,size:.5});
+   LOC.spare=mkLoc([EXW,AZB],[[3450,AZB],[3450,-1760]],PI);}
+  buildRoom();buildOtherLine();
+  // the full magazines waiting to be sorted
+  let n=0;for(let i=0;i<E.mags;i++){const bs=new Array(MG.slots).fill(null);
+    for(let k=0;k<MG.use;k++){const b=newBoard(0);b.id='PCB-'+String(++n).padStart(4,'0');b.code=b.id;b.marked=true;drawMark(b,1);b.result='GOOD';bs[k]=b;}
+    putRack(RK.pentru,RK.pentru.free(),newMag(bs));}
+  CNT.total=n;
+  // people
+  PEOPLE.forEach(p=>p.g.parent&&p.g.parent.remove(p.g));
+  HAND=makePerson({kind:'handler',name:T('p_hand')});TECH=makePerson({kind:'tech',name:T('p_tech')});PEOPLE=[HAND,TECH];
+  scene.add(HAND.g);scene.add(TECH.g);
+  const put=(p,loc)=>{const q=loc.approach[loc.approach.length-1];p.x=q[0];p.z=q[1];p.yaw=p.yawT=loc.yaw||0;p.loc=loc;};
+  put(HAND,LOC.hHome);put(TECH,LOC.bench);HAND.mode='work';TECH.mode='work';HAND.status=T('h_work');TECH.status=T('t_work');
+  runSvc(handlerRun(HAND));runSvc(techRun(TECH));}
+function clearFloor(){if(FLOOR)scene.remove(FLOOR);if(MAGROOT)scene.remove(MAGROOT);PEOPLE.forEach(p=>p.g.parent&&p.g.parent.remove(p.g));PEOPLE=[];FLOOR=MAGROOT=null;}
+
+/* ---------- machine access points: the end of the loader / unloader, in line with each magazine ---------- */
+const machLoc=(mach,i)=>{const z=mach.magZ[i],left=mach===LOADER_,x=left?mach.x0-430:mach.x1+430;return mkLoc([left?-EXW:EXW,z],[[x,z]],left?PI/2:-PI/2);};
+function* toMachine(p,mach,i){yield* goTo(p,machLoc(mach,i));}
+
+/* ---------- handler: jobs queue ---------- */
+function callHandler(key,task){if(HQ.some(t=>t.key===key)||(HACT&&HACT.key===key))return;task.key=key;HQ.push(task);log(T('l_call',{what:T('job_'+task.t)}),'cl');}
+function* hFromRack(p,R,i){yield* goTo(p,R.loc(i));const m=R.slots[i];R.slots[i]=null;yield* pickUp(p,m);}
+function* hToRack(p,R){let i=R.free();if(i<0)i=R.slots.length-1;yield* goTo(p,R.loc(i));const m=yield* putDown(p,R.pos(i),0);putRack(R,i,m);}
+function* hFromMachine(p,mach,i){yield* toMachine(p,mach,i);const m=takeFromMachine(mach,i);yield* pickUp(p,m,.8);}
+function* hToMachine(p,mach,i){yield* toMachine(p,mach,i);const m=yield* putDown(p,slotWorld(mach,i),0,.8);putIntoMachine(mach,i,m);}
+function* hEmptyMag(p){const j=RK.empty.first();
+  if(j>=0){p.status=T('h_getEmpty');yield* hFromRack(p,RK.empty,j);return;}
+  p.status=T('h_spare');yield* goTo(p,LOC.spare);SPAREUSED++;log(T('l_spare'),'cl');const m=newMag();m.g.position.set(3450,520,-2150);yield* pickUp(p,m);}
+function* doTask(p,t){
+  if(t.t==='load'){for(let i=0;i<3;i++){if(LOADER_.mags[i].present)continue;const j=RK.pentru.first();if(j<0)break;
+      p.status=T('h_load',{n:i+1});yield* hFromRack(p,RK.pentru,j);yield* hToMachine(p,LOADER_,i);log(T('l_hLoad',{n:i+1}),'ok');}}
+  else if(t.t==='loader'){const i=t.i,mg=LOADER_.mags[i];
+    if(mg.present&&!mg.boards.some(Boolean)){p.status=T('h_unloadEmpty',{n:i+1});yield* hFromMachine(p,LOADER_,i);yield* hToRack(p,RK.empty);log(T('l_hEmpty',{n:i+1}),'cl');}
+    const j=RK.pentru.first();if(j>=0&&!LOADER_.mags[i].present){p.status=T('h_load',{n:i+1});yield* hFromRack(p,RK.pentru,j);yield* hToMachine(p,LOADER_,i);log(T('l_hLoad',{n:i+1}),'ok');}}
+  else if(t.t==='good'||t.t==='bad'){const list=t.t==='good'?[0,1]:[2],R=t.t==='good'?RK.sortat:RK.defect;
+    for(const i of list){const mg=UNL.mags[i];if(!mg.present||magCount(mg)<E.cap)continue;
+      p.status=T(t.t==='good'?'h_toSortat':'h_toDefect',{n:i+1});yield* hFromMachine(p,UNL,i);yield* hToRack(p,R);
+      log(T(t.t==='good'?'l_hSortat':'l_hDefect',{n:i+1}),t.t==='good'?'ok':'ng');
+      yield* hEmptyMag(p);p.status=T('h_putEmpty',{n:i+1});yield* hToMachine(p,UNL,i);log(T('l_hPutEmpty',{n:i+1}),'cl');}}}
+function* handlerRun(p){
+  while(true){
+    if(HQ.length){const t=HQ.shift();HACT=t;yield* doTask(p,t);HACT=null;continue;}
+    if(p.loc!==LOC.hHome){p.status=T('h_back');yield* goTo(p,LOC.hHome);continue;}
+    p.status=T('h_work');p.mode='work';p.yawT=PI;yield FRAME;}}
+
+/* ---------- quality technician ---------- */
+function* techRun(p){
+  while(true){
+    if(JUDGE.req&&!JUDGE.atPC){p.status=T('t_toPC');log(T('l_tWalk'),'cl');yield* goTo(p,LOC.pc);JUDGE.atPC=true;p.mode='type';judgeReady();continue;}
+    if(JUDGE.req){p.mode='type';p.status=T('t_atPC');yield FRAME;continue;}
+    const j=RK.defect.first();
+    if(j>=0&&RK.room.free()>=0){p.status=T('t_fetch');yield* hFromRack(p,RK.defect,j);p.status=T('t_carry');yield* hToRack(p,RK.room);log(T('l_tRoom'),'ng');continue;}
+    if(p.loc!==LOC.bench){p.status=T('t_back');yield* goTo(p,LOC.bench,()=>JUDGE.req&&!p.carry&&inRoom(p));continue;}
+    p.mode='work';p.status=T('t_work');yield FRAME;}}
+
+/* ---------- per frame ---------- */
+function floorUpdate(dt){offMagBoards();PEOPLE.forEach(p=>updatePerson(p,dt));}
 
 /* ===================================================================
    AOI SORTING LINE — offline automatic sorting of suspect panels.
@@ -11,7 +304,7 @@
 
 /* ---------- 1. config ---------- */
 const WIDTHS=[164,175,190,212],PITCHES=[3,4,5],PROGRAMS=['Program 1','Program 2','Program 3','Program 4','Program 5'];
-const DEFAULTS={side:'TOP',prog:'Program 1',magW:212,pitch:3,count:20,cap:10};   // used when the line setup is not activated
+const DEFAULTS={side:'TOP',prog:'Program 1',magW:212,pitch:3,mags:6,cap:null};   // cap null = a full magazine   // used when the line setup is not activated
 const USABLE_SLOTS=45;                                                          // 50 comb slots, top 5 stay empty
 
 /* ---------- 2. language (EN / RO) ---------- */
@@ -19,7 +312,7 @@ const I18N={
  en:{title:'AOI SORTING LINE',sub:'Offline automatic sorting: suspect panels are loaded in magazines, inspected by the AOI and sorted into good and defect magazines. Every panel is good unless you mark it in the AOI and judge it.',
   lang:'Language',setup:'Line setup',setAct:'Activate line setup',setOff:'Setup off — defaults: TOP side, flippers bypass, magazine 212 mm, pitch 3, Program 1.',
   side:'Inspection side',prog:'AOI program',choose:'— choose —',magW:'Magazine width (mm)',pitch:'Magazine pitch',convW:'Conveyor / flipper width',flipMode:'Flippers',
-  flip:'FLIP',bypass:'BYPASS',count:'Panels in loader',cap:'Magazine capacity',need:'Choose side, program, width and pitch to enable START.',locked:'Settings are locked while the line runs — use RESET to change them.',
+  flip:'FLIP',bypass:'BYPASS',cap:'Magazine capacity',need:'Choose side, program, width and pitch to enable START.',locked:'Settings are locked while the line runs — use RESET to change them.',
   counters:'Counters',c_load:'Loaded',c_ins:'Inspected',c_good:'Good',c_bad:'Defect',c_judge:'Operator judgements',c_left:'Left in loader',
   mags:'Magazines',mag1:'Mag 1 · Good',mag2:'Mag 2 · Good',mag3:'Mag 3 · Defects',slots:'positions per magazine',
   START:'START',PAUSE:'PAUSE',RESUME:'RESUME',STOP:'STOP',RESET:'RESET',mark:'Mark panel for judgement',replace:'Replace magazine',
@@ -35,11 +328,11 @@ const I18N={
   l_start:'Line started · {side} · {prog} · width {w} mm · pitch {p}',l_load:'{sn} out of loader (magazine {m}, position {s})',l_flip:'{sn} flipped at {f}',l_bypass:'{sn} bypass at {f}',
   l_scan:'{sn} code read',l_aoi:'{sn} AOI result: {r}',l_mark:'{sn} marked for judgement',l_dec:'{sn} operator decision: {d}',l_store:'{sn} → Magazine {n}',l_full:'Magazine {n} full – line stopped',
   l_repl:'Magazine {n} replaced',l_done:'Run complete: {g} good, {b} defect',GOOD:'GOOD',BAD:'BAD',sum_side:'Side',sum_prog:'Program',sum_w:'Width',
-  stTitle:'LINE STATUS',q_title:'Graphics quality',q_auto:'Auto',q_high:'High',q_low:'Low',q_note:'Auto switches to Low (no shadows, lower resolution) if the device is too slow.',ld_build:'Building machines…',ld_gfx:'Preparing graphics…',ld_ready:'Ready',pw:'pitch',cp:'capacity',cycK:'CYCLE TIME · SORTING',cyc1:'{n} panels/h · lead time {t} s',cyc0:'first panel in progress',hint:'Drag = rotate · Wheel = zoom · Right-drag = pan · Mark a panel while it is inside the AOI'},
+  count:'Magazines to sort',magsNote:'every magazine is full',z_room:'ANALYSIS ROOM',z_pc:'REMOTE PC',z_roomRack:'DEFECT MAGAZINES',z_roomRack2:'after sorting — quality check',z_other:'OTHER SMT LINE',z_def:'DEFECT LINE',z_def2:'defect magazines → analysis room',z_empty:'EMPTY MAGAZINES',z_empty2:'from the loader, reused in the unloader',z_spare:'SPARE EMPTY MAGAZINES',p_hand:'Handler',p_tech:'Quality technician',h_work:'working at the other SMT line',t_work:'quality work at the microscope',h_back:'back to the other line',l_call:'Handler called: {what}',job_load:'load 3 magazines into the loader',job_loader:'loader magazine empty',job_good:'good magazines full',job_bad:'defect magazine full',h_getEmpty:'fetching an empty magazine',h_spare:'no empty magazine – taking a spare one',l_spare:'Empty-magazine area was empty – spare magazine used',h_load:'loading loader position {n}',l_hLoad:'Handler loaded a full magazine into loader position {n}',h_unloadEmpty:'taking the empty magazine out of loader position {n}',l_hEmpty:'Empty magazine from loader position {n} → empty-magazine area',h_toSortat:'carrying good magazine {n} to SORTAT',h_toDefect:'carrying defect magazine to the defect line',l_hSortat:'Good magazine {n} → SORTAT',l_hDefect:'Defect magazine → defect line',h_putEmpty:'putting an empty magazine into unloader position {n}',l_hPutEmpty:'Empty magazine in unloader position {n}',t_toPC:'walking to the remote PC',t_atPC:'judging at the remote PC',t_fetch:'fetching a defect magazine',t_carry:'carrying the defect magazine to the analysis room',t_back:'back to the microscope',l_tWalk:'Quality technician walks to the remote PC',l_tReady:'Technician at the remote PC – decide PASS or FAIL',l_tRoom:'Defect magazine taken to the analysis room',jWait:'The quality technician is walking to the remote PC in the analysis room…',jReady:'The technician is at the remote PC — the same screen is shown on the AOI and on the remote PC.',c_toSort:'Magazines to sort',c_sortat:'SORTAT (good magazines)',c_defl:'Defect line',c_emptyA:'Empty magazines',c_room:'In analysis room',people:'People',st_wait:'WAITING FOR HANDLER',s_waitmag:'WAITING FOR MAGAZINE',s_waitHandler:'WAITING FOR HANDLER',vRoom:'Analysis room',vHand:'Handler',mon_judge:'JUDGEMENT REQUIRED',mon_wait:'technician on the way…',mon_ready:'technician at remote PC',sum_mags:'Magazines sorted',sum_sortat:'Good magazines → SORTAT',sum_def:'Defect magazines',stTitle:'LINE STATUS',q_title:'Graphics quality',q_auto:'Auto',q_high:'High',q_low:'Low',q_note:'Auto switches to Low (no shadows, lower resolution) if the device is too slow.',ld_build:'Building machines…',ld_gfx:'Preparing graphics…',ld_ready:'Ready',pw:'pitch',cp:'capacity',cycK:'CYCLE TIME · SORTING',cyc1:'{n} panels/h · lead time {t} s',cyc0:'first panel in progress',hint:'Drag = rotate · Wheel = zoom · Right-drag = pan · Mark a panel while it is inside the AOI'},
  ro:{title:'LINIE DE SORTARE AOI',sub:'Sortare automată offline: plăcile suspecte sunt încărcate în magazii, inspectate de AOI și sortate în magazii pentru plăci bune și defecte. Fiecare placă este bună, cu excepția celor marcate în AOI și evaluate de operator.',
   lang:'Limbă',setup:'Configurare linie',setAct:'Activează configurarea liniei',setOff:'Configurare dezactivată — implicit: față TOP, flippere în bypass, magazie 212 mm, pas 3, Program 1.',
   side:'Fața inspectată',prog:'Program AOI',choose:'— alegeți —',magW:'Lățime magazie (mm)',pitch:'Pas magazie',convW:'Lățime conveior / flipper',flipMode:'Flippere',
-  flip:'ÎNTOARCERE',bypass:'BYPASS',count:'Plăci în încărcător',cap:'Capacitate magazie',need:'Alegeți fața, programul, lățimea și pasul pentru a activa START.',locked:'Setările sunt blocate cât timp linia funcționează — folosiți RESET pentru a le modifica.',
+  flip:'ÎNTOARCERE',bypass:'BYPASS',cap:'Capacitate magazie',need:'Alegeți fața, programul, lățimea și pasul pentru a activa START.',locked:'Setările sunt blocate cât timp linia funcționează — folosiți RESET pentru a le modifica.',
   counters:'Contoare',c_load:'Încărcate',c_ins:'Inspectate',c_good:'Bune',c_bad:'Defecte',c_judge:'Decizii operator',c_left:'Rămase în încărcător',
   mags:'Magazii',mag1:'Mag 1 · Bune',mag2:'Mag 2 · Bune',mag3:'Mag 3 · Defecte',slots:'poziții pe magazie',
   START:'START',PAUSE:'PAUZĂ',RESUME:'CONTINUĂ',STOP:'STOP',RESET:'RESET',mark:'Marchează placa pentru evaluare',replace:'Înlocuiește magazia',
@@ -55,15 +348,16 @@ const I18N={
   l_start:'Linie pornită · {side} · {prog} · lățime {w} mm · pas {p}',l_load:'{sn} scoasă din încărcător (magazia {m}, poziția {s})',l_flip:'{sn} întoarsă la {f}',l_bypass:'{sn} bypass la {f}',
   l_scan:'{sn} cod citit',l_aoi:'{sn} rezultat AOI: {r}',l_mark:'{sn} marcată pentru evaluare',l_dec:'{sn} decizia operatorului: {d}',l_store:'{sn} → Magazia {n}',l_full:'Magazia {n} plină – linia s-a oprit',
   l_repl:'Magazia {n} înlocuită',l_done:'Rulare finalizată: {g} bune, {b} defecte',GOOD:'BUNĂ',BAD:'DEFECTĂ',sum_side:'Față',sum_prog:'Program',sum_w:'Lățime',
-  stTitle:'STARE LINIE',q_title:'Calitate grafică',q_auto:'Auto',q_high:'Înaltă',q_low:'Scăzută',q_note:'Auto trece pe Scăzută (fără umbre, rezoluție mai mică) dacă dispozitivul este prea lent.',ld_build:'Se construiesc utilajele…',ld_gfx:'Se pregătește grafica…',ld_ready:'Gata',pw:'pas',cp:'capacitate',cycK:'TIMP DE CICLU · SORTARE',cyc1:'{n} plăci/h · timp de tranzit {t} s',cyc0:'prima placă în lucru',hint:'Trageți = rotire · Rotiță = zoom · Clic dreapta = deplasare · Marcați o placă cât timp este în AOI'}
+  count:'Magazii de sortat',magsNote:'fiecare magazie este plină',z_room:'CAMERA DE ANALIZĂ',z_pc:'PC LA DISTANȚĂ',z_roomRack:'MAGAZII DEFECTE',z_roomRack2:'după sortare — verificare calitate',z_other:'ALTĂ LINIE SMT',z_def:'LINIA DEFECTE',z_def2:'magazii defecte → camera de analiză',z_empty:'MAGAZII GOALE',z_empty2:'din încărcător, refolosite în descărcător',z_spare:'MAGAZII GOALE DE REZERVĂ',p_hand:'Manipulant',p_tech:'Tehnician calitate',h_work:'lucrează la cealaltă linie SMT',t_work:'activitate de calitate la microscop',h_back:'se întoarce la cealaltă linie',l_call:'Manipulant chemat: {what}',job_load:'încarcă 3 magazii în încărcător',job_loader:'magazie goală în încărcător',job_good:'magaziile bune sunt pline',job_bad:'magazia de defecte este plină',h_getEmpty:'aduce o magazie goală',h_spare:'nicio magazie goală – ia una de rezervă',l_spare:'Zona de magazii goale era goală – s-a folosit o magazie de rezervă',h_load:'încarcă poziția {n} a încărcătorului',l_hLoad:'Manipulantul a încărcat o magazie plină în poziția {n}',h_unloadEmpty:'scoate magazia goală din poziția {n} a încărcătorului',l_hEmpty:'Magazie goală din poziția {n} → zona de magazii goale',h_toSortat:'duce magazia bună {n} la SORTAT',h_toDefect:'duce magazia de defecte la linia defecte',l_hSortat:'Magazia bună {n} → SORTAT',l_hDefect:'Magazia de defecte → linia defecte',h_putEmpty:'pune o magazie goală în poziția {n} a descărcătorului',l_hPutEmpty:'Magazie goală în poziția {n} a descărcătorului',t_toPC:'merge la PC-ul la distanță',t_atPC:'evaluează la PC-ul la distanță',t_fetch:'aduce o magazie de defecte',t_carry:'duce magazia de defecte în camera de analiză',t_back:'se întoarce la microscop',l_tWalk:'Tehnicianul de calitate merge la PC-ul la distanță',l_tReady:'Tehnicianul este la PC – decideți TRECE sau RESPINS',l_tRoom:'Magazia de defecte dusă în camera de analiză',jWait:'Tehnicianul de calitate merge la PC-ul din camera de analiză…',jReady:'Tehnicianul este la PC — același ecran apare pe AOI și pe PC-ul la distanță.',c_toSort:'Magazii de sortat',c_sortat:'SORTAT (magazii bune)',c_defl:'Linia defecte',c_emptyA:'Magazii goale',c_room:'În camera de analiză',people:'Oameni',st_wait:'AȘTEAPTĂ MANIPULANTUL',s_waitmag:'AȘTEAPTĂ MAGAZIE',s_waitHandler:'AȘTEAPTĂ MANIPULANTUL',vRoom:'Camera de analiză',vHand:'Manipulant',mon_judge:'EVALUARE NECESARĂ',mon_wait:'tehnicianul vine…',mon_ready:'tehnician la PC',sum_mags:'Magazii sortate',sum_sortat:'Magazii bune → SORTAT',sum_def:'Magazii de defecte',stTitle:'STARE LINIE',q_title:'Calitate grafică',q_auto:'Auto',q_high:'Înaltă',q_low:'Scăzută',q_note:'Auto trece pe Scăzută (fără umbre, rezoluție mai mică) dacă dispozitivul este prea lent.',ld_build:'Se construiesc utilajele…',ld_gfx:'Se pregătește grafica…',ld_ready:'Gata',pw:'pas',cp:'capacitate',cycK:'TIMP DE CICLU · SORTARE',cyc1:'{n} plăci/h · timp de tranzit {t} s',cyc0:'prima placă în lucru',hint:'Trageți = rotire · Rotiță = zoom · Clic dreapta = deplasare · Marcați o placă cât timp este în AOI'}
 };
 let LANG=(()=>{try{return localStorage.getItem('smt-lang')||'en';}catch(e){return 'en';}})();
 const T=(k,o)=>{let s=(I18N[LANG][k]??I18N.en[k]??k);if(o)for(const q in o)s=s.split('{'+q+'}').join(o[q]);return s;};
 
 /* ---------- 3. state ---------- */
-const SET={active:false,side:null,prog:null,magW:null,pitch:null,count:20,cap:10};
+const SET={active:false,side:null,prog:null,magW:null,pitch:null,mags:6,cap:null};
 function eff(){const s=SET.active?SET:DEFAULTS;const pitch=s.pitch||3,use=Math.floor(USABLE_SLOTS/pitch);
-  return{side:s.side||'TOP',prog:s.prog||'Program 1',magW:s.magW||212,pitch,use,count:Math.min(SET.active?SET.count:DEFAULTS.count,3*use),cap:Math.min(SET.active?SET.cap:DEFAULTS.cap,use)};}
+  const mags=Math.max(1,Math.min(12,SET.active?SET.mags:DEFAULTS.mags)),c=SET.active?SET.cap:DEFAULTS.cap;
+  return{side:s.side||'TOP',prog:s.prog||'Program 1',magW:s.magW||212,pitch,use,mags,cap:Math.max(1,Math.min(c||use,use))};}
 const setupValid=()=>!SET.active||(SET.side&&SET.prog&&SET.magW&&SET.pitch);
 let E=eff();                                   // parameters of the built line
 let started=false,userPause=false,stopped=false,hold=null,runDone=false;   // hold: null | 'judge' | 'full'
@@ -337,7 +631,8 @@ function buildLine(){
   E=eff();
   // panel and magazine follow the chosen magazine width; conveyors / flippers adjust their width to it
   MG.W=E.magW;MG.tag=String(E.magW);MG.pitch=10*E.pitch;MG.use=E.use;
-  BD=E.magW-8;PSCALE=BD/200;BW=250*PSCALE;
+  [MG.tagBg,MG.tagFg]=MAGCOL[E.magW]||['#1b1d20','#fff'];MG.tagW=120;MG.tagH=46;      // magazine label colour follows the width
+  BD=E.magW-2;PSCALE=BD/200;BW=250*PSCALE;           // conveyor / flipper width = magazine width (rails at the magazine's inner width)
   LOADER_=stationBase({key:'loader',name:T('m_loader'),L:1080,z1:RAIL_F+380,build(m){m.z0=m.z1-1750;buildMagHandler(m,true);}});
   FLIP1=stationBase({key:'flip1',name:T('m_flip1'),L:500,z1:RAIL_F+256,build(m){buildInverterBody(m,[LZ[0]]);}});
   SCANR=stationBase({key:'scanner',name:T('m_scan'),L:500,z1:RAIL_F+168,build(m){buildScannerBody(m,[LZ[0]]);}});
@@ -350,43 +645,31 @@ function buildLine(){
   LINE=[LOADER_,FLIP1,SCANR,AOI_,FLIP2,UNL];
   const total=LINE.reduce((s,m)=>s+m.L,0);let x=-total/2;
   LINE.forEach((m,i)=>{m.i=i;m.x0=x;m.x1=x+m.L;m.cx=x+m.L/2;m.X=lx=>m.cx+lx;m.g.position.x=m.cx;m.build(m);x+=m.L;});
-  buildZones(total);
-  // loader magazines: panels fill magazine 1, then 2, then 3 (bottom to top)
-  LOADER_.mags=[0,1,2].map(()=>({present:true,boards:new Array(MG.slots).fill(null),lift:0,busy:false}));
-  let n=0;for(let i=0;i<3;i++)for(let k=0;k<MG.use&&n<E.count;k++){const b=newBoard(0);b.inMag=true;b.id='PCB-'+String(++n).padStart(4,'0');b.code=b.id;b.marked=true;drawMark(b,1);b.result='GOOD';LOADER_.mags[i].boards[k]=b;}
-  CNT.total=n;
+  // the loader starts empty: at START the handler brings 3 full magazines from PENTRU SORTARE
+  LOADER_.mags=[0,1,2].map(()=>({present:false,boards:new Array(MG.slots).fill(null),lift:0,busy:false}));
   LOADER_.platY=slotPlat(0);LOADER_.cz=LZ[0];LOADER_.rodX=rodRest(LOADER_);LOADER_.hook=0;LOADER_.sens=0;
-  UNL.mags=[0,1,2].map(()=>({present:true,boards:new Array(MG.slots).fill(null),lift:0,busy:false,n:0}));
+  UNL.mags=[0,1,2].map(()=>({present:true,boards:new Array(MG.slots).fill(null),lift:0,busy:false,n:0}));   // 3 empty magazines
   UNL.platY=slotPlat(E.cap-1);UNL.cz=LZ[0];UNL.rodX=rodRest(UNL);UNL.hook=0;UNL.sens=0;
   [FLIP1,FLIP2].forEach(m=>{m.ang=0;m.flips=0;});SCANR.read=[0];SCANR.last='—';
   AOI_.fx={color:new THREE.Color(1,1,1),ring:-1,moire:-1,power:0};AOI_.gx=0;AOI_.gz=LZ[0];AOI_.cur=null;AOI_.canMark=false;
+  buildFloor();ZONES=[FLOOR];
 }
 
-/* ---------- 7. floor zones: input lane, output lane, analysis area ---------- */
-let ZONES=[],zoneStore={out:[],an:[]};
-function sign(par,main,subTxt,x,z,col){const g=new THREE.Group();g.position.set(x,0,z);par.add(g);
-  box(g,30,2100,30,M.steel,0,1050,-300);box(g,900,10,10,M.steel,0,2100,-300);
-  label(g,main,820,150,0,1900,-278,{bg:col,fg:'#fff',pw:1100,size:.5,weight:'900'});label(g,subTxt,820,60,0,1790,-278,{bg:'#1d2128',fg:'#dfe8f5',pw:1100,size:.55});return g;}
-function crates(g,x,z,n,col){const mt=std(col,.7,.05);for(let i=0;i<n;i++){const cx=x+(i%3)*330,cy=Math.floor(i/3);box(g,300,190,420,mt,cx,95+cy*195,z);box(g,260,20,380,std(0x1d2128,.7),cx,193+cy*195,z,NOSH);}}
-function buildZones(total){const g=new THREE.Group();scene.add(g);ZONES=[g];zoneStore={out:[],an:[]};
-  const xl=-total/2-1350,xr=total/2+1350;
-  const fl=(x,z,w,d,c)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:.18,depthWrite:false}));m.rotation.x=-PI/2;m.position.set(x,2,z);g.add(m);};
-  fl(xl,250,1500,1300,0x1e6fd9);fl(xr,500,1500,1100,0x1f9e55);fl(xr,-950,1500,900,0xc8202a);
-  sign(g,'PENTRU SORTARE',T('z_in'),xl,250,'#1e6fd9');crates(g,xl-330,350,5,0x5b6676);
-  sign(g,'SORTATE',T('z_out'),xr,500,'#1f9e55');crates(g,xr-330,650,2,0x5b6676);
-  sign(g,T('z_an'),T('z_an2'),xr,-950,'#c8202a');box(g,1100,40,700,std(0x3a3f47,.6,.2),xr,780,-950);[[-500,-300],[500,-300],[-500,300],[500,300]].forEach(p=>box(g,40,760,40,M.steel,xr+p[0],380,-950+p[1]));
-  ZONES.xr=xr;}
+/* ---------- 7. floor: racks, analysis room, other line, people — see floor.js ---------- */
+let ZONES=[];
 
 /* ---------- 8. station programs ---------- */
 function* loaderRun(m){
   while(true){
-    const i=m.mags.findIndex(g=>g.boards.some(b=>b));
-    if(i<0){m.st='s_empty';return;}
+    const i=m.mags.findIndex(g=>g.present&&g.boards.some(b=>b));
+    if(i<0){if(!RK.pentru.count()&&!(HACT&&HACT.t==='load')&&!HQ.some(t=>t.t==='load')&&CNT.loaded>=CNT.total){m.st='s_empty';return;}
+      m.st='s_waitmag';yield FRAME;continue;}
     const mg=m.mags[i],k=mg.boards.findIndex(b=>b);                              // bottom to top
     m.st='s_shuttle';const z0=m.cz,p0=m.platY;yield* tw(.25+Math.abs(m.magZ[i]-z0)/900,t=>{m.cz=lerp(z0,m.magZ[i],ease(t));m.platY=lerp(p0,slotPlat(k),ease(t));});
     const far=m.magX-BW/2-8;m.st='s_pull';m.hook=0;yield* tw(.9,t=>m.rodX=lerp(rodRest(m),far,ease(t)));yield* tw(.3,t=>m.hook=t);
     const b=mg.boards[k];mg.boards[k]=null;b.inMag=false;b.z=m.magZ[i];b.dy=0;b.t0=simTime;
     yield* tw(1.5,t=>{m.rodX=lerp(far,rodRest(m),t);b.x=m.X(m.rodX+BW/2+8);});yield* tw(.25,t=>m.hook=1-t);
+    if(!mg.boards.some(Boolean))callHandler('L'+i,{t:'loader',i});           // magazine empty: the handler swaps it
     m.st='s_out';const zb=m.cz;yield* tw(.25+Math.abs(LZ[0]-zb)/900,t=>{m.cz=lerp(zb,LZ[0],ease(t));b.z=m.cz;});
     CNT.loaded++;log(T('l_load',{sn:b.id,m:i+1,s:k+1}));RECORDS.push({id:b.id,aoi:'',dec:'',mag:0,b});
     yield* conveyTo(b,m.X(m.L/2-BW/2-10));yield* hand(m,b);
@@ -415,11 +698,13 @@ function* aoiRun(m){
     m.cur=null;m.st='s_out';const x0=m.gx,z0=m.gz;run(tw(.4,k=>{m.gx=lerp(x0,0,k);m.gz=lerp(z0,LZ[0],k);}));
     yield* conveyTo(b,m.X(m.L/2-BW/2-10));yield* hand(m,b);while(b.alive&&b.x<m.x1)yield FRAME;m.busy=false;}}
 function magCount(mg){return mg.boards.filter(Boolean).length;}
-function pickMag(b){const c=E.cap;if(b.result==='BAD')return magCount(UNL.mags[2])<c?2:-1;return magCount(UNL.mags[0])<c?0:magCount(UNL.mags[1])<c?1:-1;}
+function pickMag(b){const c=E.cap,ok=i=>UNL.mags[i].present&&magCount(UNL.mags[i])<c;if(b.result==='BAD')return ok(2)?2:-1;return ok(0)?0:ok(1)?1:-1;}
+function unlCalls(){const c=E.cap,full=i=>UNL.mags[i].present&&magCount(UNL.mags[i])>=c;if(full(0)&&full(1))callHandler('UG',{t:'good'});if(full(2))callHandler('UB',{t:'bad'});}
+let fullWait=false;
 function* unloaderRun(m){
   while(true){while(!m.inbox.length){m.st='s_wait';yield FRAME;}const b=m.inbox.shift();m.busy=true;
     m.st='s_in';yield* conveyTo(b,m.X(m.shX+250-BW/2-6));m.sens=1;m.st='s_sensor';yield .4;
-    let i;while((i=pickMag(b))<0){if(hold!=='full'){hold='full';m.st='s_full';const bad=b.result==='BAD';showWarn(T(bad?'fullBad':'fullGood'));log(T('l_full',{n:bad?3:'1 + 2'}),'ng');}yield FRAME;}
+    let i;while((i=pickMag(b))<0){if(!fullWait){fullWait=true;m.st='s_full';unlCalls();}yield FRAME;}fullWait=false;
     const mg=m.mags[i];let k=E.cap-1;while(k>0&&mg.boards[k])k--;                     // top to bottom
     m.st='s_shuttle';const zb=m.cz,p0=m.platY;yield* tw(.25+Math.abs(m.magZ[i]-zb)/900,t=>{m.cz=lerp(zb,m.magZ[i],ease(t));b.z=m.cz;m.platY=lerp(p0,slotPlat(k),ease(t));});
     // 1) the conveyor belts drive the panel into the magazine as far as they reach (pusher still raised at reference)
@@ -433,41 +718,35 @@ function* unloaderRun(m){
     const rec=RECORDS.find(r=>r.b===b);rec.mag=i+1;b.result==='BAD'?CNT.bad++:CNT.good++;m.outT.push(simTime);m.procT.push(simTime-b.t0);
     log(T('l_store',{sn:b.id,n:i+1}),b.result==='BAD'?'ng':'ok');
     const zc=m.cz;yield* tw(.25+Math.abs(LZ[0]-zc)/900,t=>m.cz=lerp(zc,LZ[0],ease(t)));m.busy=false;
-    if(CNT.good+CNT.bad>=CNT.total)finishRun();}}
+    unlCalls();if(CNT.good+CNT.bad>=CNT.total)finishRun();}}
 
 /* ---------- 9. operator actions ---------- */
-function markPanel(){if(!started||!AOI_.cur||!AOI_.canMark||hold||userPause||stopped)return;
-  const b=AOI_.cur;hold='judge';AOI_.st='s_judge';log(T('l_mark',{sn:b.id}),'cl');
-  $('jMsg').textContent=T('judgeMsg',{sn:b.id});$('judge').classList.add('show');}
-function decide(good){const b=AOI_.cur;if(hold!=='judge'||!b)return;b.judged=true;b.result=good?'GOOD':'BAD';CNT.judged++;
-  log(T('l_dec',{sn:b.id,d:T(good?'GOOD':'BAD')}),good?'ok':'ng');$('judge').classList.remove('show');hold=null;AOI_.st='s_insp';}
-function replaceMags(){if(hold!=='full')return;const full=UNL.mags.map((g,i)=>magCount(g)>=E.cap?i:-1).filter(i=>i>=0);
-  UNL.st='s_swap';hideWarn();
-  runSvc((function*(){
-    for(const i of full){const mg=UNL.mags[i];mg.busy=true;yield .6;yield* tw(1.0,k=>mg.lift=k*900);
-      const kept=magMesh(ZONES[0],1),bad=i===2,list=bad?zoneStore.an:zoneStore.out,n=list.length;
-      kept.position.set(ZONES.xr-350+(n%3)*330,bad?800:0,(bad?-950:450)+Math.floor(n/3)*-10+(bad?0:-200));list.push(kept);
-      mg.present=false;mg.boards.forEach(b=>b&&killBoard(b));mg.boards=new Array(MG.slots).fill(null);yield .5;mg.present=true;
-      yield* tw(1.0,k=>mg.lift=(1-k)*900);mg.lift=0;mg.busy=false;log(T('l_repl',{n:i+1}),'cl');}
-    hold=null;UNL.st='s_wait';})());}
+function markPanel(){if(!started||!AOI_.cur||!AOI_.canMark||AOI_.cur.judged||hold||userPause||stopped)return;
+  const b=AOI_.cur;hold='judge';AOI_.st='s_judge';log(T('l_mark',{sn:b.id}),'cl');JUDGE={req:true,atPC:false,b};
+  $('jMsg').textContent=T('judgeMsg',{sn:b.id});judgeDom();$('judge').classList.add('show');drawAoiMonitor();}
+function judgeDom(){const r=JUDGE.req&&JUDGE.atPC;$('jWait').textContent=T(r?'jReady':'jWait');$('jWait').className='note '+(r?'ok':'cl');$('jPass').disabled=!r;$('jFail').disabled=!r;}
+function judgeReady(){judgeDom();log(T('l_tReady'),'cl');drawAoiMonitor();}
+function decide(good){const b=AOI_.cur;if(hold!=='judge'||!b||!JUDGE.atPC)return;b.judged=true;b.result=good?'GOOD':'BAD';CNT.judged++;
+  log(T('l_dec',{sn:b.id,d:T(good?'GOOD':'BAD')}),good?'ok':'ng');$('judge').classList.remove('show');hold=null;AOI_.st='s_insp';JUDGE={req:false,atPC:false};drawAoiMonitor();}
 function finishRun(){if(runDone)return;runDone=true;const tot=CNT.good+CNT.bad;
   log(T('l_done',{g:CNT.good,b:CNT.bad}),'ok');
   $('dBody').innerHTML=[[T('c_load'),CNT.loaded],[T('c_ins'),CNT.inspected],[T('c_good'),CNT.good],[T('c_bad'),CNT.bad],[T('c_judge'),CNT.judged],['% '+T('pctNok'),(tot?(CNT.bad/tot*100).toFixed(1):'0.0')+' %'],
+    [T('sum_mags'),E.mags+' × '+E.use],[T('sum_sortat'),RK.sortat.count()],[T('sum_def'),RK.defect.count()+RK.room.count()+(UNL.mags[2].present&&magCount(UNL.mags[2])?' (+1 '+T('m_unl')+')':'')],
     [T('sum_side'),E.side],[T('sum_prog'),E.prog],[T('sum_w'),E.magW+' mm · '+T('pw')+' '+E.pitch]].map(r=>'<tr><td>'+r[0]+'</td><td>'+r[1]+'</td></tr>').join('');
   $('done').classList.add('show');}
 
 /* ---------- 10. run control ---------- */
-function rebuild(){cos=[];svc=[];[...boards].forEach(b=>b.alive&&killBoard(b));boards=[];MACH.forEach(m=>scene.remove(m.g));MACH.length=0;ZONES.forEach(z=>scene.remove(z));
+function rebuild(){cos=[];svc=[];[...boards].forEach(b=>b.alive&&killBoard(b));boards=[];MACH.forEach(m=>scene.remove(m.g));MACH.length=0;ZONES.forEach(z=>scene.remove(z));clearFloor();PANELS.reset();fullWait=false;
   shellMats.length=SHELL0;
   RECORDS.length=0;Object.keys(CNT).forEach(k=>CNT[k]=0);started=false;userPause=false;stopped=false;hold=null;runDone=false;simTime=0;moving=0;
   logEl.innerHTML='';hideWarn();$('judge').classList.remove('show');$('done').classList.remove('show');
-  const _t0=performance.now();disposeFrozen();LODS.length=0;BI.reset();
+  const _t0=performance.now();disposeFrozen();LODS.length=0;
   buildLine();if(xray)applyXray();setHoods(hoodsOpen);buildTags();freezeLine();
   PerfHUD.build=performance.now()-_t0;ShadowSched.force=true;RenderGate.dirty=true;ui(true);}
 function start(){if(stopped&&started){stopped=false;ui(true);return;}if(started||!setupValid())return;
-  started=true;log(T('l_start',{side:E.side,prog:E.prog,w:E.magW,p:E.pitch}));
+  started=true;log(T('l_start',{side:E.side,prog:E.prog,w:E.magW,p:E.pitch}));callHandler('load',{t:'load'});
   run(loaderRun(LOADER_));run(flipRun(FLIP1));run(scanRun(SCANR));run(aoiRun(AOI_));run(flipRun(FLIP2));run(unloaderRun(UNL));ui(true);}
-function lineState(){return !started?'st_ready':runDone?'st_done':stopped?'st_stop':userPause?'st_pause':hold==='judge'?'st_judge':hold==='full'?'st_full':'st_run';}
+function lineState(){return !started?'st_ready':runDone?'st_done':stopped?'st_stop':userPause?'st_pause':hold==='judge'?'st_judge':fullWait?'st_full':LOADER_.st==='s_waitmag'?'st_wait':'st_run';}
 function showWarn(t){$('wMsg').textContent=t;$('warn').classList.add('show');}
 function hideWarn(){$('warn').classList.remove('show');}
 
@@ -492,24 +771,24 @@ function setupDom(){const act=SET.active,lock=started;
   document.querySelectorAll('[data-w]').forEach(b=>b.classList.toggle('on',(act?SET.magW:null)===+b.dataset.w));
   document.querySelectorAll('[data-p]').forEach(b=>b.classList.toggle('on',(act?SET.pitch:null)===+b.dataset.p));
   $('progSel').value=act?(SET.prog||''):'';
-  const e=eff();$('cntIn').max=3*e.use;$('capIn').max=e.use;$('cntIn').value=act?Math.min(SET.count,3*e.use):e.count;$('capIn').value=act?Math.min(SET.cap,e.use):e.cap;
-  $('wOut').textContent=(e.magW-8)+' mm';$('fOut').textContent=e.side==='BOT'?T('flip'):T('bypass');$('useOut').textContent=e.use+' '+T('slots');
+  const e=eff();$('cntIn').max=12;$('capIn').max=e.use;$('cntIn').value=e.mags;$('capIn').value=e.cap;
+  $('wOut').textContent=e.magW+' mm';$('fOut').textContent=e.side==='BOT'?T('flip'):T('bypass');$('useOut').textContent=e.use+' '+T('slots');
   $('setNote').textContent=lock?T('locked'):!act?T('setOff'):!setupValid()?T('need'):'';
   ['setFields'].forEach(id=>$(id).querySelectorAll('button,select,input').forEach(x=>x.disabled=!act||lock));}
-function changed(){if(started)return;const e=eff();SET.count=Math.min(SET.count,3*e.use);SET.cap=Math.min(SET.cap,e.use);rebuild();}
+function changed(){if(started)return;const e=eff();if(SET.cap)SET.cap=Math.min(SET.cap,e.use);rebuild();}
 $('setAct').onchange=()=>{SET.active=$('setAct').checked;changed();};
 document.querySelectorAll('[data-side]').forEach(b=>b.onclick=()=>{SET.side=b.dataset.side;changed();});
 document.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>{SET.magW=+b.dataset.w;changed();});
 document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{SET.pitch=+b.dataset.p;changed();});
 $('progSel').onchange=()=>{SET.prog=$('progSel').value||null;changed();};
-$('cntIn').onchange=()=>{SET.count=Math.max(1,+$('cntIn').value||1);changed();};
+$('cntIn').onchange=()=>{SET.mags=Math.max(1,Math.min(12,+$('cntIn').value||1));changed();};
 $('capIn').onchange=()=>{SET.cap=Math.max(1,+$('capIn').value||1);changed();};
 document.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>setLang(b.dataset.lang));
 $('bStart').onclick=start;
 $('bPause').onclick=()=>{if(!started||stopped)return;userPause=!userPause;ui(true);};
 $('bStop').onclick=()=>{if(!started)return;stopped=true;userPause=false;ui(true);};
 $('bReset').onclick=()=>rebuild();
-$('bMark').onclick=markPanel;$('bRepl').onclick=replaceMags;
+$('bMark').onclick=markPanel;
 $('jPass').onclick=()=>decide(true);$('jFail').onclick=()=>decide(false);
 $('dClose').onclick=()=>$('done').classList.remove('show');
 document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-s]').forEach(x=>x.classList.remove('on'));b.classList.add('on');speed=+b.dataset.s;});
@@ -518,7 +797,9 @@ $('bXray').onclick=()=>{xray=!xray;applyXray();ui(true);};
 $('bLab').onclick=()=>{showTags=!showTags;if(!showTags)tags.forEach(t=>t.el.style.display='none');ui(true);};
 let tween=null,follow=null;
 function flyTo(p,t,dur=1.2){tween={p0:camera.position.clone(),t0:controls.target.clone(),p1:new THREE.Vector3(...p),t1:new THREE.Vector3(...t),t:0,dur};follow=null;}
-const views={over:()=>flyTo(overPos(),[0,700,-200]),
+const views={over:()=>flyTo(overPos(),[600,300,-400]),
+  room:()=>flyTo([-1600,3900,7400],[-1600,700,2700]),
+  hand:()=>{const p=HAND,d=p.z<-1000?-1:1;flyTo([p.x+1400,4000,p.z+d*3300],[p.x,800,p.z]);follow={person:p};},   // look from his side of the line
   loader:()=>{const m=LOADER_;setHoods(1);flyTo([m.cx-1300,2300,2300],[m.cx,1000,-350]);},
   aoi:()=>{const m=AOI_;setHoods(1);flyTo([m.cx+650,1950,1650],[m.cx,960,120]);},
   unloader:()=>{const m=UNL;setHoods(1);flyTo([m.cx+1300,2300,2300],[m.cx,1000,-350]);},
@@ -536,7 +817,7 @@ canvas.addEventListener('pointerdown',e=>{downAt=[e.clientX,e.clientY];});
 canvas.addEventListener('pointerup',e=>{if(!downAt||Math.hypot(e.clientX-downAt[0],e.clientY-downAt[1])>5)return;const h=hitHood(e);if(h)h.target=h.target?0:1;});
 canvas.addEventListener('pointermove',e=>{if(e.buttons)return;canvas.style.cursor=hitHood(e)?'pointer':'';});
 
-const pillCls=k=>/s_wait|s_idle|s_empty/.test(k)?'idle':/s_full|s_judge/.test(k)?'ng':/s_swap|s_sensor/.test(k)?'cl':'';
+const pillCls=k=>/s_waitmag/.test(k)?'cl':/s_wait|s_idle|s_empty/.test(k)?'idle':/s_full|s_judge/.test(k)?'ng':/s_swap|s_sensor/.test(k)?'cl':'';
 let _uiKey='';
 function ui(force){
   const ls=lineState();
@@ -544,14 +825,16 @@ function ui(force){
   // buttons
   $('bStart').disabled=(started&&!stopped)||runDone||!setupValid();$('bPause').disabled=!started||stopped||runDone;$('bStop').disabled=!started||stopped||runDone;
   $('bPause').textContent=T(userPause?'RESUME':'PAUSE');$('bPause').classList.toggle('on',userPause);
-  $('bMark').disabled=!(started&&AOI_.cur&&AOI_.canMark&&!hold&&!userPause&&!stopped);$('bRepl').disabled=hold!=='full'||!!svc.length;
+  $('bMark').disabled=!(started&&AOI_.cur&&AOI_.canMark&&!AOI_.cur.judged&&!hold&&!userPause&&!stopped);
   $('bHood').textContent=T(hoodsOpen?'close':'covers');$('bHood').classList.toggle('on',!!hoodsOpen);$('bXray').classList.toggle('on',xray);$('bLab').classList.toggle('on',showTags);
   // status
-  $('lineSt').textContent=T(ls);$('lineSt').className='pill '+(ls==='st_run'?'ok':ls==='st_ready'||ls==='st_done'?'idle':ls==='st_pause'||ls==='st_judge'?'cl':'ng');
+  $('lineSt').textContent=T(ls);$('lineSt').className='pill '+(ls==='st_run'?'ok':ls==='st_ready'||ls==='st_done'?'idle':ls==='st_pause'||ls==='st_judge'||ls==='st_wait'?'cl':'ng');
   $('setLine').textContent=E.side+' · '+(E.side==='BOT'?T('flip'):T('bypass'))+' · '+E.prog+' · '+E.magW+' mm · '+T('pw')+' '+E.pitch+' · '+T('cp')+' '+E.cap;
-  $('stList').innerHTML=LINE.map(m=>'<div class="row"><span>'+m.name+'</span><span class="pill '+pillCls(m.st)+'">'+T(m.st)+'</span></div>').join('');
+  $('stList').innerHTML=LINE.map(m=>'<div class="row"><span>'+m.name+'</span><span class="pill '+pillCls(m.st)+'">'+T(m.st)+'</span></div>').join('')+
+    '<div class="ppl">'+PEOPLE.map(p=>'<div class="row"><span>'+T(p.kind==='handler'?'p_hand':'p_tech')+'</span><span class="pill '+(p.mode==='walk'?'':'idle')+'">'+p.status+'</span></div>').join('')+'</div>';
   const left=LOADER_.mags.reduce((s,g)=>s+magCount(g),0);
-  [['cLoad',CNT.loaded+' / '+CNT.total],['cIns',CNT.inspected],['cGood',CNT.good],['cBad',CNT.bad],['cJudge',CNT.judged],['cLeft',left]].forEach(([id,v])=>$(id).textContent=v);
+  [['cLoad',CNT.loaded+' / '+CNT.total],['cIns',CNT.inspected],['cGood',CNT.good],['cBad',CNT.bad],['cJudge',CNT.judged],['cLeft',left],
+   ['cToSort',RK.pentru.count()+' / '+E.mags],['cSortat',RK.sortat.count()],['cDefl',RK.defect.count()],['cEmptyA',RK.empty.count()],['cRoom',RK.room.count()]].forEach(([id,v])=>{const el=$(id);if(el)el.textContent=v;});
   UNL.mags.forEach((g,i)=>{const n=magCount(g);$('m'+(i+1)+'n').textContent=n+' / '+E.cap;bar('m'+(i+1)+'b',n,E.cap);});
   // cycle time
   const o=UNL.outT.slice(-6),iv=[];for(let i=1;i<o.length;i++)iv.push(o[i]-o[i-1]);const avg=iv.length?iv.reduce((a,b)=>a+b,0)/iv.length:0;const pt=UNL.procT.length?UNL.procT[UNL.procT.length-1]:0;
@@ -585,12 +868,14 @@ function frame(){
    for(let i=0;i<4;i++){A.projLens[i].emissiveIntensity=fx.moire===i?2.5:0;A.projBeams[i].visible=fx.moire===i;}
    A.fovStripe.visible=fx.moire>=0;if(fx.moire>=0)A.stripeTex.rotation=fx.moire*PI/2;A.head.userData.frame.material.opacity=AOI_.cur?.9:.25;}
   // lamps: green running · yellow paused / waiting for the operator · red stopped / magazine full
-  const ls=lineState(),G=ls==='st_run',Y=ls==='st_pause'||ls==='st_judge'||ls==='st_ready'||ls==='st_done',R=ls==='st_stop'||ls==='st_full',blink=(performance.now()%700)<350;
+  const ls=lineState(),G=ls==='st_run',Y=ls==='st_pause'||ls==='st_judge'||ls==='st_ready'||ls==='st_done'||ls==='st_wait',R=ls==='st_stop'||ls==='st_full',blink=(performance.now()%700)<350;
   MACH.forEach(m=>{m.hoods.forEach(h=>{h.open+=(h.target-h.open)*Math.min(1,rdt*3);h.p.rotation.x=h.ang*h.open;});
     if(m.lamps){m.lamps.g.emissiveIntensity=G?1.8:.05;m.lamps.y.emissiveIntensity=Y&&(ls!=='st_judge'||blink)?1.8:.05;m.lamps.r.emissiveIntensity=R&&blink?1.8:.05;}});
+  floorUpdate(dt);
   boards.forEach(b=>{if(!b.alive)return;b.g.position.set(b.x,CONV_Y+BT/2*PSCALE+b.dy,b.z);b.piv.rotation.x=b.flip;});
   if(tween){tween.t+=rdt;const k=ease(Math.min(1,tween.t/tween.dur));camera.position.lerpVectors(tween.p0,tween.p1,k);controls.target.lerpVectors(tween.t0,tween.t1,k);if(k>=1)tween=null;}
-  if(follow&&follow.pusher&&!tween){_p.set(UNL.X(PUSHX),CONV_Y,UNL.cz-30).sub(controls.target);_p.x=0;camera.position.add(_p);controls.target.add(_p);}
+  if(follow&&follow.person&&!tween){_p.set(follow.person.x,900,follow.person.z).sub(controls.target);camera.position.add(_p);controls.target.add(_p);}
+  else if(follow&&follow.pusher&&!tween){_p.set(UNL.X(PUSHX),CONV_Y,UNL.cz-30).sub(controls.target);_p.x=0;camera.position.add(_p);controls.target.add(_p);}
   else if(follow&&!tween){if(!follow.b.alive||follow.b.inMag)follow=null;else{_p.set(follow.b.x,CONV_Y,follow.b.z).sub(controls.target);camera.position.add(_p);controls.target.add(_p);}}
   const camMoved=controls.update();const dist=camera.position.distanceTo(controls.target);camera.near=Math.max(1.5,Math.min(10,dist*.03));camera.updateProjectionMatrix();
   const hoodMoving=MACH.some(m=>m.hoods.some(h=>Math.abs(h.target-h.open)>.002));
@@ -600,7 +885,7 @@ function frame(){
   const need=RenderGate.dirty||simLive||hoodMoving||camMoved||!!tween||!!follow||ShadowSched.pending||ShadowSched.force;
   const _now=performance.now(),realDt=Math.min(1,(_now-_lastT)/1000);_lastT=_now;
   const [W,H]=SMT.size();
-  if(need){BI.update();ShadowSched.update(shadowSig(),performance.now()/1000);renderer.setViewport(0,0,W,H);renderer.clear();renderer.render(scene,camera);RenderGate.dirty=false;RenderGate.frames++;
+  if(need){PANELS.update();ShadowSched.update(shadowSig(),performance.now()/1000);renderer.setViewport(0,0,W,H);renderer.clear();renderer.render(scene,camera);RenderGate.dirty=false;RenderGate.frames++;
     if(_prevRendered)Quality.sample(realDt);}else RenderGate.skipped++;
   PerfHUD.frame(realDt,need&&_prevRendered);_prevRendered=need;
   if(need&&showTags)tags.forEach(t=>{_p.copy(t.v);t.m.g.localToWorld(_p);_p.project(camera);const vis=_p.z<1&&Math.abs(_p.x)<1&&Math.abs(_p.y)<1;t.el.style.display=vis?'block':'none';if(vis){t.el.style.left=((_p.x+1)/2*W)+'px';t.el.style.top=((1-_p.y)/2*H)+'px';}});
@@ -610,11 +895,15 @@ function frame(){
 function drawAoiMonitor(){const g=AOI_.A.monCtx,W=640,H=400;if(!g)return;g.fillStyle='#0b1220';g.fillRect(0,0,W,H);
   g.fillStyle='#1557b8';g.fillRect(0,0,W,40);g.fillStyle='#fff';g.font='700 20px Arial';g.textAlign='left';g.textBaseline='middle';g.fillText('AOI · '+E.prog+' · '+E.side,14,21);
   const b=AOI_.cur;g.font='600 26px Arial';g.fillStyle='#dfe8f5';g.fillText(b?b.id:'—',20,90);
+  if(hold==='judge'&&b){g.fillStyle='#f2c400';g.font='800 40px Arial';g.fillText(T('mon_judge'),20,150);g.font='600 22px Arial';g.fillStyle=JUDGE.atPC?'#3ddc84':'#9fb4cf';g.fillText(T(JUDGE.atPC?'mon_ready':'mon_wait'),20,200);
+    [['PASS','#1f9e55',20],['FAIL','#c8202a',330]].forEach(([t,c,x])=>{g.fillStyle=JUDGE.atPC?c:'#3a3f47';g.fillRect(x,240,290,80);g.fillStyle='#fff';g.font='800 34px Arial';g.textAlign='center';g.fillText(t,x+145,282);g.textAlign='left';});
+    AOI_.A.monTex.needsUpdate=true;return;}
   g.font='800 54px Arial';g.fillStyle=b&&b.judged?(b.result==='BAD'?'#ff4d5a':'#3ddc84'):'#9fb4cf';g.fillText(b?(b.judged?T(b.result):T('s_insp')):T('s_wait'),20,160);
   g.font='500 18px Arial';g.fillStyle='#8fa3bd';g.fillText(T('c_ins')+' '+CNT.inspected+'   '+T('c_good')+' '+CNT.good+'   '+T('c_bad')+' '+CNT.bad,20,360);AOI_.A.monTex.needsUpdate=true;}
-camera.position.set(400,4300,8600);controls.target.set(0,700,-200);controls.maxDistance=20000;
+camera.position.set(700,7600,11200);controls.target.set(600,300,-400);controls.maxDistance=26000;
 window.__sim={get E(){return E;},SET,CNT,RECORDS,get LINE(){return LINE;},get started(){return started;},get hold(){return hold;},get state(){return lineState();},
-  endTween:()=>{if(tween)tween.t=tween.dur;},start,rebuild,markPanel,decide,replaceMags,setLang,views,setHoods,
+  get judgeReady(){return JUDGE.req&&JUDGE.atPC;},get racks(){return Object.fromEntries(Object.entries(RK).map(([k,R])=>[k,R.count()]));},get people(){return PEOPLE.map(p=>p.kind+': '+p.status);},get HQ(){return HQ.map(t=>t.key).concat(HACT?['*'+HACT.key]:[]);},get spare(){return SPAREUSED;},
+  endTween:()=>{if(tween)tween.t=tween.dur;},start,rebuild,markPanel,decide,setLang,views,setHoods,loaderMags:()=>LOADER_.mags.map(g=>g.present?magCount(g):'-').join('/'),
   get perf(){return{calls:PerfHUD.calls,tris:renderer.info.render.triangles,programs:renderer.info.programs.length,frames:RenderGate.frames,skipped:RenderGate.skipped,build:PerfHUD.build,quality:Quality.level,mode:Quality.mode};},
   setQuality:m=>Quality.set(m),ready:false,
   ff:s=>{const n=Math.round(s/.02);for(let i=0;i<n;i++)stepSim(.02);},
@@ -625,21 +914,7 @@ boot();
 /* ===================================================================
    v2 — performance layer for the sorting line (uses perf.js)
    =================================================================== */
-/* panels receive shadows but don't cast them (they move all the time) */
-/* all panels are drawn with one instanced mesh per panel part (board, components, bottom side):
-   20 panels × 4 parts = 80 draw calls become 4.  The per-panel meshes stay for picking/positions but are hidden. */
-const BI={parts:null,inst:[],max:256,
-  reset(){this.inst.forEach(im=>{im.parent&&im.parent.remove(im);im.dispose();});this.inst=[];this.parts=null;},
-  adopt(b){const ps=[];b.piv.traverse(o=>{if(o.isMesh&&o!==b.dec)ps.push(o);});
-    if(!this.parts){this.parts=ps.map(o=>o.geometry.uuid+o.material.uuid);
-      this.inst=ps.map(o=>{const im=new THREE.InstancedMesh(o.geometry,o.material,this.max);im.count=0;im.castShadow=false;im.receiveShadow=true;im.frustumCulled=false;im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);boardsG.add(im);return im;});}
-    const same=ps.length===this.parts.length&&ps.every((o,i)=>o.geometry.uuid+o.material.uuid===this.parts[i]);
-    b.parts=same?ps:null;if(same)ps.forEach(o=>o.visible=false);},
-  update(){if(!this.parts)return;let n=0;
-    for(const b of boards){if(!b.alive)continue;b.dec.visible=!b.inMag;if(!b.parts)continue;if(n>=this.max)break;
-      b.g.updateMatrixWorld(true);b.parts.forEach((o,k)=>this.inst[k].setMatrixAt(n,o.matrixWorld));n++;}
-    this.inst.forEach(im=>{im.count=n;im.instanceMatrix.needsUpdate=true;});}};
-const _newBoard0=newBoard;newBoard=function(l){const b=_newBoard0(l);b.g.traverse(o=>{o.castShadow=false;});BI.adopt(b);return b;};
+/* panels: drawn by PANELS (panels.js) — full assembled PCB on the line, light version in magazines */
 
 /* merge parts that never move, machine by machine */
 function freezeLine(){MACH.forEach(m=>shareMaterials(m.g,shellMats));ZONES.forEach(z=>shareMaterials(z,shellMats));const dyn=new Set();const add=o=>{if(o)dyn.add(o);};
@@ -655,10 +930,11 @@ function setupLOD(){const A=AOI_.A;if(!A)return;const d=new THREE.Group();d.name
 function shadowSig(){if(!LOADER_)return'';const r=Math.round;
   let s=r(LOADER_.cz)+','+r(UNL.cz)+','+r(LOADER_.platY)+','+r(UNL.platY)+','+r(FLIP1.ang*20)+','+r(FLIP2.ang*20);
   LOADER_.mags.forEach(g=>s+=','+r(g.lift||0)+(g.present?1:0));UNL.mags.forEach(g=>s+=','+r(g.lift||0)+(g.present?1:0));
-  MACH.forEach(m=>m.hoods.forEach(h=>s+=','+r(h.open*30)));return s;}
+  MACH.forEach(m=>m.hoods.forEach(h=>s+=','+r(h.open*30)));
+  PEOPLE.forEach(p=>s+=','+r(p.x/40)+','+r(p.z/40)+','+r(p.phase*3));OFFMAGS.forEach(m=>s+=','+r(m.g.position.x/40)+','+r(m.g.position.z/40));return s;}
 
 /* overview distance follows the screen shape: a portrait phone needs to stand further back to see the whole line */
-function overPos(){const k=Math.min(3.2,Math.max(1,1.75/camera.aspect)),T=[0,700,-200],P=[400,4300,8600];return P.map((v,i)=>T[i]+(v-T[i])*k);}
+function overPos(){const k=Math.min(3.2,Math.max(1,1.75/camera.aspect)),T=[600,300,-400],P=[700,7600,11200];return P.map((v,i)=>T[i]+(v-T[i])*k);}
 function qDom(){document.querySelectorAll('[data-q]').forEach(b=>b.classList.toggle('on',b.dataset.q===Quality.mode));}
 
 /* loading sequence: show progress instead of a frozen blank page */
@@ -669,7 +945,7 @@ async function boot(){
   PerfHUD.init($('perf'));RenderGate.init();Quality.onChange=resize;Quality.apply(Quality.mode==='low'?'low':'high');
   document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{Quality.set(b.dataset.q);qDom();});qDom();
   $('hud').querySelector('h2').onclick=()=>$('hud').classList.toggle('open');
-  resize();camera.position.set(...overPos());controls.target.set(0,700,-200);
+  resize();camera.position.set(...overPos());controls.target.set(600,300,-400);
   await step('ld_build',45);i18nDom();rebuild();
   await step('ld_gfx',80);renderer.compile(scene,camera);
   await step('ld_ready',100);$('loading').classList.add('done');window.__sim.ready=true;frame();}

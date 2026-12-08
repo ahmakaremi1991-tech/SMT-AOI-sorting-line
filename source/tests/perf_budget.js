@@ -3,7 +3,7 @@
 const { chromium } = require('playwright');
 const path = require('path');
 const ROOT = path.resolve(__dirname, '../..');
-const BUDGET = { calls: 300 };
+const BUDGET = { calls: 320 };   // line + racks, analysis room, other line, 2 people, magazines on racks
 (async () => {
   const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const rows = [];
@@ -19,7 +19,7 @@ const BUDGET = { calls: 300 };
     const r = await p.evaluate(async (name) => {
       const out = {};
       const measure = (view) => {
-        __sim.views[view](); __sim.endTween(); controls.update();
+        __sim.views[view](); __sim.endTween(); controls.update(); if (typeof PANELS !== 'undefined') PANELS.update();
         renderer.shadowMap.needsUpdate = true; renderer.render(scene, camera);
         const calls = renderer.info.render.calls, tris = renderer.info.render.triangles;
         // cost of one frame as each version renders it while the line runs

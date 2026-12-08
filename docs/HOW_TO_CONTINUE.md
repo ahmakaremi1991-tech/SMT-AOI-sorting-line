@@ -43,3 +43,5 @@ node source/tests/check_sort.js "a|__sim.start()|60"
 - `views.*`, `SET` (setup values), `CNT` (counters), `RECORDS`
 
 Screenshots are written to `out/`, which is git-ignored.
+
+Note: `v1/index.html` is the archived version from before 2026-11-25. `source/sort_build.py` now builds the *current* logic as one single file (written to `v1/index.html`); do not commit that output unless you want to replace the archive.

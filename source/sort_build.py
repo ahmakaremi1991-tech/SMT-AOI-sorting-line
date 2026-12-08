@@ -25,27 +25,28 @@ extra=('<div class="sec"><h3 data-t="lang">Language</h3><div class="seg2"><butto
  '<div class="fl" data-t="prog">AOI program</div><select id="progSel"><option value="">— choose —</option>'+''.join(f'<option>Program {i}</option>' for i in range(1,6))+'</select>'
  '<div class="fl" data-t="magW">Magazine width (mm)</div>'+seg('w',WIDTHS)+
  '<div class="fl" data-t="pitch">Magazine pitch</div>'+seg('p',PITCH)+
- '<div class="grid2"><label><span class="fl" data-t="count">Panels in loader</span><input type="number" id="cntIn" min="1" value="20"></label>'
+ '<div class="grid2"><label><span class="fl" data-t="count">Magazines to sort</span><input type="number" id="cntIn" min="1" max="12" value="6"></label>'
  '<label><span class="fl" data-t="cap">Magazine capacity</span><input type="number" id="capIn" min="1" value="10"></label></div>'
  '</div>'
  '<table class="spec"><tr><td data-t="convW">Conveyor / flipper width</td><td id="wOut"></td></tr><tr><td data-t="flipMode">Flippers</td><td id="fOut"></td></tr><tr><td data-t="pitch">Pitch</td><td id="useOut"></td></tr></table>'
  '<p class="note" id="setNote"></p></div>')
 mach=('<div class="sec"><h3 data-t="counters">Counters</h3>'
  +''.join(f'<div class="row"><span data-t="{k}"></span><b id="{i}">0</b></div>' for k,i in [('c_load','cLoad'),('c_ins','cIns'),('c_good','cGood'),('c_bad','cBad'),('c_judge','cJudge'),('c_left','cLeft')])+'</div>'
+ '<div class="sec"><h3 data-t="people">Magazine flow</h3>'+''.join(f'<div class="row"><span data-t="{k}"></span><b id="{i}">0</b></div>' for k,i in [('c_toSort','cToSort'),('c_emptyA','cEmptyA'),('c_sortat','cSortat'),('c_defl','cDefl'),('c_room','cRoom')])+'</div>'
  '<div class="sec"><h3 data-t="mags">Magazines</h3>'
  +''.join(f'<div class="row"><span data-t="mag{i}"></span><b id="m{i}n">0</b></div><div class="bar {"red" if i==3 else "grn"}"><i id="m{i}b"></i></div>' for i in (1,2,3))+'</div>')
 stage=('<div id="hint" data-ov="hint"></div>'
  '<div id="hud" class="panel" data-ov="hud"><h2 data-t="stTitle">LINE STATUS</h2>'
  '<div class="row"><span data-t="status">Line</span><span id="lineSt" class="pill idle"></span></div><div id="setLine" class="sl"></div><div id="stList"></div>'
  '<div id="log" data-ov="log"></div></div>'
- '<div id="warn" class="panel"><div id="wMsg"></div><button id="bRepl2" onclick="document.getElementById(\'bRepl\').click()" data-t="replace">Replace magazine</button></div>'
- '<div id="judge" class="modal"><div class="card"><h3 data-t="judgeT">Operator judgement</h3><p id="jMsg"></p><p class="note" data-t="judgeHint"></p>'
+ '<div id="warn" class="panel"><div id="wMsg"></div></div>'
+ '<div id="judge" class="modal"><div class="card"><h3 data-t="judgeT">Operator judgement</h3><p id="jMsg"></p><p class="note" id="jWait"></p><p class="note" data-t="judgeHint"></p>'
  '<div class="jb"><button id="jPass" data-t="pass">PASS</button><button id="jFail" data-t="fail">FAIL</button></div></div></div>'
  '<div id="done" class="modal"><div class="card"><h3 data-t="doneT">Run complete</h3><table class="spec" id="dBody"></table><div class="jb"><button id="dClose" data-t="doneClose">Close</button></div></div></div>')
 bar=('<button id="bStart" class="go" data-t="START">START</button><button id="bPause">PAUSE</button><button id="bStop" class="stp" data-t="STOP">STOP</button><button id="bReset" data-t="RESET">RESET</button>'
- '<div class="sep"></div><button id="bMark" class="mk" data-t="mark">Mark panel for judgement</button><button id="bRepl" data-t="replace">Replace magazine</button>'
+ '<div class="sep"></div><button id="bMark" class="mk" data-t="mark">Mark panel for judgement</button>'
  '<div class="sep"></div><span class="lbl" data-t="speed">Speed</span>'+''.join(f'<button data-s="{v}"{" class=on" if v==1 else ""}>{v}×</button>' for v in (0.5,1,2,4))+
- '<div class="sep"></div>'+''.join(f'<button data-v="{v}"{" class=on" if v=="over" else ""} data-t="{t}"></button>' for v,t in [('over','over'),('loader','vLoader'),('aoi','vAoi'),('unloader','vUnl'),('pusher','vPush'),('follow','follow'),('top','vTop')])+
+ '<div class="sep"></div>'+''.join(f'<button data-v="{v}"{" class=on" if v=="over" else ""} data-t="{t}"></button>' for v,t in [('over','over'),('loader','vLoader'),('aoi','vAoi'),('unloader','vUnl'),('pusher','vPush'),('room','vRoom'),('hand','vHand'),('follow','follow'),('top','vTop')])+
  '<div class="sep"></div><button id="bHood">Open covers</button><button id="bXray" data-t="xray">X-ray</button><button id="bLab" data-t="labels">Labels</button>')
 css="""#hud{width:330px}#hud .sl{font-size:11px;color:var(--mut);margin:2px 0 8px}
 #stList .pill{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -65,13 +66,13 @@ css="""#hud{width:330px}#hud .sl{font-size:11px;color:var(--mut);margin:2px 0 8p
 .modal{display:none;position:absolute;inset:0;background:rgba(0,0,0,.45);z-index:9;align-items:center;justify-content:center}
 .modal.show{display:flex}
 .modal .card{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:20px 24px;min-width:360px;max-width:480px;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
-.modal h3{margin:0 0 10px;font-size:16px}#jMsg{font-size:15px;font-weight:600}
+.modal h3{margin:0 0 10px;font-size:16px}#jMsg{font-size:15px;font-weight:600}#jWait.cl{color:var(--warn)}#jWait.ok{color:var(--ok)}.jb button:disabled{opacity:.35;cursor:not-allowed}#stList .ppl{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}#stList .ppl .pill{max-width:210px}
 .jb{display:flex;gap:10px;margin-top:14px;justify-content:flex-end}
 .jb button{padding:10px 18px;border-radius:8px;border:0;font-weight:800;cursor:pointer;background:var(--btn);color:var(--txt)}
 #jPass{background:#1f9e55;color:#fff}#jFail{background:#c8202a;color:#fff}"""
 FLOW=['LOADER','FLIPPER 1','SCANNER','AOI','FLIPPER 2','UNLOADER']
-js=("<script>\n'use strict';\nwindow.SMT_CFG={shadow:3600,shadowFar:16000,shadowMap:4096,maxDist:22000,esd:10600,contact:[11000,2800]};\n"
-    +rd(os.path.join(D,'common.js')).replace("'use strict';\n","",1)+rd(os.path.join(D,'pcbkit.js'))+rd(os.path.join(D,'handling_parts.js'))
+js=("<script>\n'use strict';\nwindow.SMT_CFG={shadow:5600,shadowFar:20000,shadowMap:4096,maxDist:22000,esd:10600,contact:[11000,2800]};\n"
+    +rd(os.path.join(D,'common.js')).replace("'use strict';\n","",1)+rd(os.path.join(D,'pcbkit.js'))+rd(os.path.join(D,'handling_parts.js'))+rd(os.path.join(D,'people.js'))+rd(os.path.join(D,'panels.js'))+rd(os.path.join(D,'floor.js'))
     +rd(os.path.join(D,'sort.js')).replace('/*__AOI_MODEL__*/',aoi_part())+"\n</script>")
 def main():
     html=page(dict(title='AOI SORTING LINE — offline sorting of suspect panels · SMT simulation',fn='AOI SORTING LINE',

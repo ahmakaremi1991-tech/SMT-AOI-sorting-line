@@ -63,3 +63,19 @@ The new step sequence is in the sorting line `unloaderRun` and the handling line
 
 ## 2026-11-25 — v2 is now the main version
 The owner approved v2: the site root (`index.html`, `app.js`, `lib/`) is now the fast version; the previous single-file page moved to `v1/index.html`.
+
+## 2026-12-08 — Layout, people and magazine flow (owner's "Sorting line details" slides)
+- **Setup:**
+  - "Panels in loader" is replaced by **Magazines to sort** (default 6); every magazine is full.
+  - The conveyor and flipper width equals the magazine width.
+  - Magazine labels are coloured by width: 164 black, 175 yellow, 190 green, 212 blue.
+  - Panels are assembled PCBs with all SMT components. Panels on the conveyor near the camera show the full components; panels in magazines or far away use a light version.
+- **Floor:**
+  - Behind the line, four racks: PENTRU SORTARE, SORTAT, DEFECT LINE and EMPTY MAGAZINES, plus a spare-magazine stack.
+  - In front of the line, the glass **analysis room** with the remote PC (same screen as the AOI), a microscope bench and the defect magazine rack.
+  - At the back, a simplified other SMT line.
+- **People:**
+  - A strong **handler**: on START he loads 3 full magazines from PENTRU SORTARE. He also swaps empty loader magazines (empty ones go to the empty-magazine area). When both good magazines are full he carries them to SORTAT and puts empty ones in. When the defect magazine is full he carries it to the defect line.
+  - A **quality technician**: works at the microscope and walks to the remote PC for every judgement (PASS / FAIL are active only once he is there). He carries defect magazines into the analysis room.
+- **Removed:** the "Replace magazine" button.
+- **New views:** Analysis room and Handler (follow).

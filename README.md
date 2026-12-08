@@ -12,7 +12,7 @@ This is the **fast version (v2)**, the main version since 2026-11-25. Compared w
 
 The previous version (a single self-contained HTML file) is kept at https://ahmakaremi1991-tech.github.io/SMT-AOI-sorting-line/v1/
 
-An interactive 3D simulator of an offline AOI sorting line. Suspect panels are fed from magazines, inspected by the AOI and sorted into good and defect magazines.
+An interactive 3D simulator of an offline AOI sorting line, with its floor layout and people: magazine racks (PENTRU SORTARE, SORTAT, empty magazines, defect line), a glass analysis room with the remote PC and a quality technician, and a handler who loads and unloads the magazines. Suspect panels are fed from magazines, inspected by the AOI and sorted into good and defect magazines.
 The page is `index.html` + `app.js` + `lib/` (three.js and the shared parts are separate files the browser caches).
 
 **Line:** Loader → Flipper 1 → Scanner → AOI → Flipper 2 → Unloader (Mag 1 good · Mag 2 good · Mag 3 defects)
