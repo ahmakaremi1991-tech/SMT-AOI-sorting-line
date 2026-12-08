@@ -14,7 +14,7 @@ const { chromium } = require('playwright'); const path = require('path'); const 
       document.getElementById('jFail').click(); a.after = __sim.hold; return a; });
     console.log('judgement', n + 1, JSON.stringify(r));
   }
-  await p.evaluate(() => __sim.ff(400));
+  await p.evaluate(() => __sim.ff(900));
   console.log(JSON.stringify(await p.evaluate(() => ({ state: __sim.state, cnt: __sim.CNT, unl: [0, 1, 2].map(i => __sim.magCount(i)).join('/'), racks: __sim.racks, people: __sim.people, hq: __sim.HQ }))));
   await p.evaluate(() => __sim.ff(300));
   console.log(JSON.stringify(await p.evaluate(() => ({ state: __sim.state, racks: __sim.racks, people: __sim.people }))));

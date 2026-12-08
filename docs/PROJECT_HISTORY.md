@@ -79,3 +79,14 @@ The owner approved v2: the site root (`index.html`, `app.js`, `lib/`) is now the
   - A **quality technician**: works at the microscope and walks to the remote PC for every judgement (PASS / FAIL are active only once he is there). He carries defect magazines into the analysis room.
 - **Removed:** the "Replace magazine" button.
 - **New views:** Analysis room and Handler (follow).
+
+## 2026-12-08 — More space, remote-judgement fix, demo fill, minimise, AOI views
+- **More space:**
+  - racks 2 m behind the line
+  - 1.2 m between rack rows and 1.56 m between the left and right rack groups
+  - analysis room 5 × 4 m, 2.5 m in front of the line
+  - other SMT line moved further away
+- **Bug fixed:** the technician no longer walks out of the room on the way from the bench to the remote PC (route through the shared point inside the door).
+- **Demo button:** "Fill defect magazine (Mag 3)" fills Mag 3 with demo defect panels (not counted in the run), so you can watch the handler and the technician.
+- **Minimise buttons:** on the title, the line status and both AOI views (remembered).
+- **AOI inspection** uses the same sequence as the catalogue AOI page: fiducials, 5 × 4 FOVs, 2D colour strobes and 4 moiré phases, with FOV tiles. It has the **TOP CAMERA · 2D** and **3D HEIGHT MAP** views. The AOI now takes about 18 s per panel, so it is the line's bottleneck (as on a real line).

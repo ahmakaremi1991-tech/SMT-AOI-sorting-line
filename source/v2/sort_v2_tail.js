@@ -22,7 +22,7 @@ function shadowSig(){if(!LOADER_)return'';const r=Math.round;
   PEOPLE.forEach(p=>s+=','+r(p.x/40)+','+r(p.z/40)+','+r(p.phase*3));OFFMAGS.forEach(m=>s+=','+r(m.g.position.x/40)+','+r(m.g.position.z/40));return s;}
 
 /* overview distance follows the screen shape: a portrait phone needs to stand further back to see the whole line */
-function overPos(){const k=Math.min(3.2,Math.max(1,1.75/camera.aspect)),T=[600,300,-400],P=[700,7600,11200];return P.map((v,i)=>T[i]+(v-T[i])*k);}
+function overPos(){const k=Math.min(3.2,Math.max(1,1.75/camera.aspect)),T=[-400,0,1300],P=[0,12500,17500];return P.map((v,i)=>T[i]+(v-T[i])*k);}
 function qDom(){document.querySelectorAll('[data-q]').forEach(b=>b.classList.toggle('on',b.dataset.q===Quality.mode));}
 
 /* loading sequence: show progress instead of a frozen blank page */
@@ -33,7 +33,7 @@ async function boot(){
   PerfHUD.init($('perf'));RenderGate.init();Quality.onChange=resize;Quality.apply(Quality.mode==='low'?'low':'high');
   document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{Quality.set(b.dataset.q);qDom();});qDom();
   $('hud').querySelector('h2').onclick=()=>$('hud').classList.toggle('open');
-  resize();camera.position.set(...overPos());controls.target.set(600,300,-400);
+  resize();camera.position.set(...overPos());controls.target.set(-400,0,1300);
   await step('ld_build',45);i18nDom();rebuild();
   await step('ld_gfx',80);renderer.compile(scene,camera);
   await step('ld_ready',100);$('loading').classList.add('done');window.__sim.ready=true;frame();}

@@ -33,7 +33,7 @@ const PANELS=(function(){
       b.g.updateMatrixWorld(true);
       if(nb<MAXF+MAXL)b.parts.forEach((o,k)=>sets.board[k]&&sets.board[k].setMatrixAt(nb,o.matrixWorld));nb++;
       _b.multiplyMatrices(b.piv.matrixWorld,OFF);
-      const inMag=b.inMag||b.off;b.dec.visible=!inMag&&b.marked;const near=b.g.position.distanceToSquared(_c)<NEAR2;
+      const inMag=b.inMag||b.off;b.dec.visible=!inMag&&b.marked;const near=b.forceFull||b.g.position.distanceToSquared(_c)<NEAR2;   // the panel in the AOI always: the inset cameras look at it
       if(!inMag&&near&&nf<MAXF){for(let k=0;k<full.length;k++){_m.multiplyMatrices(_b,full[k].M);sets.full[k].setMatrixAt(nf,_m);}nf++;}
       else if(nl<MAXL){sets.lite.setMatrixAt(nl,_b);nl++;}}
     sets.board.forEach(im=>{im.count=Math.min(nb,MAXF+MAXL);im.visible=im.count>0;im.instanceMatrix.needsUpdate=true;});

@@ -27,7 +27,7 @@ s=rep(s,"  buildLine();if(xray)applyXray();setHoods(hoodsOpen);buildTags();ui(tr
 # main loop: camera change detection, gated rendering, shadow scheduling, quality sampling
 s=rep(s,"renderer.shadowMap.autoUpdate=false;\nconst clock","renderer.shadowMap.autoUpdate=false;\nlet _blink=null,_prevRendered=false,_lastT=performance.now(),_lodT=0,_monKey='';\nconst clock")
 s=rep(s,"  controls.update();const dist=","  const camMoved=controls.update();const dist=")
-s=rep(s,"  const [W,H]=SMT.size();PANELS.update();renderer.setViewport(0,0,W,H);renderer.clear();renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);\n  if(showTags)tags",
+s=rep(s,"  const [W,H]=SMT.size();PANELS.update();renderer.setViewport(0,0,W,H);renderer.clear();renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);renderInsets();\n  if(showTags)tags",
 """  const hoodMoving=MACH.some(m=>m.hoods.some(h=>Math.abs(h.target-h.open)>.002));
   const simLive=dt>0&&((started&&!hold&&!runDone)||svc.length>0);
   const bl=(ls==='st_judge'||R)?blink:null;if(bl!==_blink){_blink=bl;RenderGate.dirty=true;}
@@ -35,16 +35,16 @@ s=rep(s,"  const [W,H]=SMT.size();PANELS.update();renderer.setViewport(0,0,W,H);
   const need=RenderGate.dirty||simLive||hoodMoving||camMoved||!!tween||!!follow||ShadowSched.pending||ShadowSched.force;
   const _now=performance.now(),realDt=Math.min(1,(_now-_lastT)/1000);_lastT=_now;
   const [W,H]=SMT.size();
-  if(need){PANELS.update();ShadowSched.update(shadowSig(),performance.now()/1000);renderer.setViewport(0,0,W,H);renderer.clear();renderer.render(scene,camera);RenderGate.dirty=false;RenderGate.frames++;
+  if(need){PANELS.update();ShadowSched.update(shadowSig(),performance.now()/1000);renderer.setViewport(0,0,W,H);renderer.clear();renderer.render(scene,camera);renderInsets();RenderGate.dirty=false;RenderGate.frames++;
     if(_prevRendered)Quality.sample(realDt);}else RenderGate.skipped++;
   PerfHUD.frame(realDt,need&&_prevRendered);_prevRendered=need;
   if(need&&showTags)tags""")
 s=rep(s,"  if(AOI_.A&&(AOI_._mt=(AOI_._mt||0)+rdt)>.4){AOI_._mt=0;drawAoiMonitor();}",
-        "  if(AOI_.A&&(AOI_._mt=(AOI_._mt||0)+rdt)>.4){AOI_._mt=0;const k=(AOI_.cur?AOI_.cur.id+AOI_.cur.judged:'-')+CNT.inspected+CNT.good+CNT.bad+LANG+E.prog;if(k!==_monKey){_monKey=k;drawAoiMonitor();RenderGate.dirty=true;}}")
+        "  if(AOI_.A&&(AOI_._mt=(AOI_._mt||0)+rdt)>.4){AOI_._mt=0;const k=(AOI_.cur?AOI_.cur.id+AOI_.cur.judged+AOI_.fovI+AOI_.fx.label:'-')+CNT.inspected+CNT.good+CNT.bad+LANG+E.prog;if(k!==_monKey){_monKey=k;drawAoiMonitor();RenderGate.dirty=true;}}")
 # hooks for tests, then the loading sequence instead of a blocking start
 s=rep(s,"  ff:s=>{","  get perf(){return{calls:PerfHUD.calls,tris:renderer.info.render.triangles,programs:renderer.info.programs.length,frames:RenderGate.frames,skipped:RenderGate.skipped,build:PerfHUD.build,quality:Quality.level,mode:Quality.mode};},\n  setQuality:m=>Quality.set(m),ready:false,\n  ff:s=>{")
 s=rep(s,"i18nDom();rebuild();\nframe();","boot();")
-s=rep(s,"const views={over:()=>flyTo([700,7600,11200],[600,300,-400]),","const views={over:()=>flyTo(overPos(),[600,300,-400]),")
+s=rep(s,"const views={over:()=>flyTo([0,12500,17500],[-400,0,1300]),","const views={over:()=>flyTo(overPos(),[-400,0,1300]),")
 V2=rd(os.path.join(D,'sort_v2_tail.js'))
 app="'use strict';\n"+rd(os.path.join(SRC,'people.js'))+rd(os.path.join(SRC,'panels.js'))+rd(os.path.join(SRC,'floor.js'))+s+"\n"+V2
 
@@ -56,7 +56,7 @@ open(os.path.join(OUT,'lib','smt-core.js'),'w',encoding='utf-8').write(core)
 open(os.path.join(OUT,'app.js'),'w',encoding='utf-8').write(app)
 
 LIBS='<script src="lib/three.min.js"></script>\n<script src="lib/OrbitControls.js"></script>\n<script src="lib/BufferGeometryUtils.js"></script>\n'
-js=("<script>window.SMT_CFG={shadow:5600,shadowFar:20000,shadowMap:2048,maxDist:22000,esd:10600,contact:[11000,2800]};"
+js=("<script>window.SMT_CFG={shadow:9000,shadowFar:30000,shadowMap:2048,maxDist:22000,esd:10600,contact:[11000,2800]};"
     "if(innerWidth<820&&(function(){try{return localStorage.getItem('smt-side')===null;}catch(e){return true;}})())document.getElementById('side').classList.add('min');</script>\n"
     '<script src="lib/smt-core.js"></script>\n<script src="app.js"></script>')
 quality=('<div class="sec"><h3 data-t="q_title">Graphics quality</h3><div class="seg2 segQ"><button data-q="auto" data-t="q_auto">Auto</button><button data-q="high" data-t="q_high">High</button><button data-q="low" data-t="q_low">Low</button></div>'
@@ -69,7 +69,7 @@ css=v1.css+"""
 #loading .lcard{width:min(360px,80vw);text-align:center}#loading .lt{font-weight:900;letter-spacing:1.5px;margin-bottom:14px;font-size:18px}
 #loading .lbar{height:6px;border-radius:4px;background:var(--btn);overflow:hidden}#loading .lbar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--cy));transition:width .25s}
 #ldT{margin-top:10px;font-size:12px;color:var(--mut)}
-#perf{left:12px;top:142px;padding:6px 10px;font:11px/1.5 Consolas,Menlo,monospace;color:var(--mut)}#perf b{color:var(--txt)}
+#perf{left:12px;top:150px;padding:6px 10px;font:11px/1.5 Consolas,Menlo,monospace;color:var(--mut)}#perf b{color:var(--txt)}
 .segQ{display:grid;grid-template-columns:repeat(3,1fr)}
 @media (max-width:820px){
  #hud{width:auto;left:auto;right:8px;top:8px;max-width:54vw;padding:8px 10px}#hud h2{margin-bottom:4px}#hud .sl{display:none}#hud #stList,#hud #log{display:none}#hud.open #stList,#hud.open #log{display:block}#hud h2{cursor:pointer}
@@ -81,7 +81,7 @@ css=v1.css+"""
 }"""
 html=page(dict(title='AOI SORTING LINE v2 — offline sorting of suspect panels · SMT simulation',fn='AOI SORTING LINE',
   sub='Offline automatic sorting line: loader, flipper, scanner, AOI, flipper and unloader.',
-  overlays=[('title','Title',True),('cycle','Cycle time',True),('hud','Line status',True),('log','Event log',True),('hint','Mouse hint',True),('perf','Performance',False)],
+  overlays=[('title','Title',True),('cycle','Cycle time',True),('hud','Line status',True),('log','Event log',True),('insets','AOI camera views',True),('hint','Mouse hint',True),('perf','Performance',False)],
   specs=[],extra_side=v1.extra+quality,machine_html=v1.mach,flow=v1.FLOW,flow_title='Sorting line',stage_html=stage,toolbar=v1.bar,libs=LIBS,script=js,css=css))
 open(os.path.join(OUT,'index.html'),'w',encoding='utf-8').write(html)
 tot=sum(os.path.getsize(os.path.join(OUT,f)) for f in ['index.html','app.js'])+sum(os.path.getsize(os.path.join(OUT,'lib',f)) for f in os.listdir(os.path.join(OUT,'lib')))

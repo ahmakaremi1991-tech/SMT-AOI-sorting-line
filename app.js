@@ -111,7 +111,7 @@ const PANELS=(function(){
       b.g.updateMatrixWorld(true);
       if(nb<MAXF+MAXL)b.parts.forEach((o,k)=>sets.board[k]&&sets.board[k].setMatrixAt(nb,o.matrixWorld));nb++;
       _b.multiplyMatrices(b.piv.matrixWorld,OFF);
-      const inMag=b.inMag||b.off;b.dec.visible=!inMag&&b.marked;const near=b.g.position.distanceToSquared(_c)<NEAR2;
+      const inMag=b.inMag||b.off;b.dec.visible=!inMag&&b.marked;const near=b.forceFull||b.g.position.distanceToSquared(_c)<NEAR2;   // the panel in the AOI always: the inset cameras look at it
       if(!inMag&&near&&nf<MAXF){for(let k=0;k<full.length;k++){_m.multiplyMatrices(_b,full[k].M);sets.full[k].setMatrixAt(nf,_m);}nf++;}
       else if(nl<MAXL){sets.lite.setMatrixAt(nl,_b);nl++;}}
     sets.board.forEach(im=>{im.count=Math.min(nb,MAXF+MAXL);im.visible=im.count>0;im.instanceMatrix.needsUpdate=true;});
@@ -127,7 +127,9 @@ const _newBoardBare=newBoard;newBoard=function(l){const b=_newBoardBare(l);PANEL
    Loaded before sort.js; uses its globals only inside functions.
    =================================================================== */
 const MAGCOL={164:['#16181c','#ffffff'],175:['#f2c400','#111111'],190:['#1f9e55','#ffffff'],212:['#1e6fd9','#ffffff']};   // magazine label colour by width
-const AZB=-1450,AZF=1150,EXW=3150,WALK=1250;     // walking aisles: behind the line, in front of it, at both ends; walking speed mm/s
+const AZB=-2000,AZF=1700,EXW=4200,WALK=1250;     // walking aisles: behind the line, in front of it, at both ends; walking speed mm/s
+const RZ1=-3100,RZ2=-4750,RAZ=-4150;            // rack rows (front faces) and the aisle between them (1.2 m clear)
+const ROOM={X0:-5000,X1:0,Z0:3400,Z1:7400,DX:-2500};   // analysis room 5 × 4 m, 2.5 m in front of the line, door at DX
 let FLOOR=null,MAGROOT=null,RK={},LOC={},HAND=null,TECH=null,HQ=[],HACT=null,JUDGE={req:false,atPC:false},OFFMAGS=[],SPAREUSED=0,PEOPLE=[];
 const _fv=new THREE.Vector3(),_fq=new THREE.Quaternion(),_fe=new THREE.Euler();
 
@@ -140,13 +142,18 @@ function perimPath(a,b){const W=2*EXW,H=AZF-AZB,P=2*(W+H);
   else{const bw=P-fw,list=C.map(c=>[((sa-c[0])%P+P)%P,c[1]]).filter(c=>c[0]>0&&c[0]<bw).sort((p,q)=>p[0]-q[0]);list.forEach(c=>out.push(c[1]));}
   return out;}
 const mkLoc=(entry,approach,yaw)=>({entry,approach,yaw});
+const same=(a,b)=>Math.abs(a[0]-b[0])<1&&Math.abs(a[1]-b[1])<1;
 function route(from,to){if(from===to)return[];
-  const back=from.approach.slice(0,-1).reverse();
-  return [...back,from.entry,...perimPath(from.entry,to.entry),to.entry,...to.approach];}
-const inRoom=p=>p.x>-3000&&p.x<-200&&p.z>1700&&p.z<4000;
+  const fa=from.approach,ta=to.approach;
+  // both places share the first steps (e.g. bench and remote PC inside the room): turn at the last shared point, never via the aisle
+  if(same(from.entry,to.entry)){let k=0;while(k<fa.length-1&&k<ta.length&&same(fa[k],ta[k]))k++;
+    if(k>0)return [...fa.slice(k,-1).reverse(),fa[k-1],...ta.slice(k)];}
+  const back=fa.slice(0,-1).reverse();
+  return [...back,from.entry,...perimPath(from.entry,to.entry),to.entry,...ta];}
+const inRoom=p=>p.x>ROOM.X0&&p.x<ROOM.X1&&p.z>ROOM.Z0&&p.z<ROOM.Z1;
 function* goTo(p,loc,abort){const ok=yield* walkPath(p,route(p.loc,loc),WALK,abort);
   if(ok){p.loc=loc;if(loc.yaw!=null)p.yawT=loc.yaw;}
-  else p.loc=mkLoc(LOC.door.entry,[[-1600,1900],[p.x,p.z]],null);   // only stops inside the room
+  else p.loc=mkLoc(LOC.door.entry,[[ROOM.DX,ROOM.Z0+300],[p.x,p.z]],null);   // only stops inside the room
   return ok;}
 
 /* ---------- magazines that are not in a machine ---------- */
@@ -188,53 +195,55 @@ function makeRack(key,title,sub,col,x0,zf,face,cols,tiers,via){
 function putRack(R,i,m){R.slots[i]=m;m.g.position.copy(R.pos(i));m.g.rotation.set(0,0,0);}
 
 /* ---------- analysis room ---------- */
-function buildRoom(){const g=new THREE.Group();FLOOR.add(g);const X0=-3000,X1=-200,Z0=1700,Z1=4000,H=2400;
+function buildRoom(){const g=new THREE.Group();FLOOR.add(g);const {X0,X1,Z0,Z1,DX}=ROOM,H=2600,IN=Z0+300;
   const fl=new THREE.Mesh(new THREE.PlaneGeometry(X1-X0,Z1-Z0),std(0xc9d2dc,.85,0));fl.rotation.x=-PI/2;fl.position.set((X0+X1)/2,3,(Z0+Z1)/2);fl.receiveShadow=true;g.add(fl);
   const glass=new THREE.MeshStandardMaterial({color:0x9db4c8,roughness:.05,metalness:.2,transparent:true,opacity:.18,depthWrite:false,side:THREE.DoubleSide}),fr=std(0x8d959e,.45,.6);
   const wall=(x0,z0,x1,z1)=>{const L=Math.hypot(x1-x0,z1-z0),a=Math.atan2(z1-z0,x1-x0),cx=(x0+x1)/2,cz=(z0+z1)/2;
     const p=new THREE.Mesh(new THREE.PlaneGeometry(L,H-100),glass);p.position.set(cx,(H-100)/2+50,cz);p.rotation.y=-a;p.renderOrder=5;g.add(p);
     box(g,L,40,40,fr,cx,H,cz,{ry:-a});box(g,L,60,50,fr,cx,30,cz,{ry:-a});
-    for(let s=0;s<=L;s+=1000){const t=Math.min(s,L)/L;box(g,40,H,40,fr,lerp(x0,x1,t),H/2,lerp(z0,z1,t));}};
-  wall(X0,Z0,-1950,Z0);wall(-1250,Z0,X1,Z0);wall(X1,Z0,X1,Z1);wall(X1,Z1,X0,Z1);wall(X0,Z1,X0,Z0);
-  box(g,700,50,50,fr,-1600,H,Z0);                                                     // door header (open doorway)
-  label(g,T('z_room'),1300,140,-1600,H+120,Z0-30,{bg:'#c8202a',fg:'#fff',pw:1400,size:.5,weight:'900'});
+    for(let s=0;s<=L;s+=1250){const t=Math.min(s,L)/L;box(g,40,H,40,fr,lerp(x0,x1,t),H/2,lerp(z0,z1,t));}};
+  wall(X0,Z0,DX-450,Z0);wall(DX+450,Z0,X1,Z0);wall(X1,Z0,X1,Z1);wall(X1,Z1,X0,Z1);wall(X0,Z1,X0,Z0);
+  box(g,900,50,50,fr,DX,H,Z0);                                                                     // door header (open doorway)
+  label(g,T('z_room'),1600,170,DX,H+140,Z0-30,{bg:'#c8202a',fg:'#fff',pw:1600,size:.5,weight:'900'});
   // microscope bench along the back wall
-  const tbl=std(0xe8eaec,.5,.05),dk=std(0x2b2f36,.5,.3),bx=-2000,bz=3650;
-  box(g,1500,40,700,tbl,bx,880,bz);[[-700,-300],[700,-300],[-700,300],[700,300]].forEach(p=>box(g,40,860,40,fr,bx+p[0],430,bz+p[1]));
+  const tbl=std(0xe8eaec,.5,.05),dk=std(0x2b2f36,.5,.3),bx=-3300,bz=7000;
+  box(g,1800,40,700,tbl,bx,880,bz);[[-850,-300],[850,-300],[-850,300],[850,300]].forEach(p=>box(g,40,860,40,fr,bx+p[0],430,bz+p[1]));
   box(g,260,30,220,dk,bx,915,bz+60);cyl(g,22,22,320,dk,bx,1080,bz+120);box(g,90,140,200,dk,bx,1230,bz+40);cyl(g,26,18,120,std(0x101418,.2,.6),bx,1160,bz-40,{rx:.6});   // stereo microscope
-  cyl(g,8,8,520,fr,bx+450,1150,bz+200);box(g,240,40,120,dk,bx+450,1410,bz+120);                                              // inspection lamp
-  box(g,380,8,280,std(0x0f5a31,.6),bx-430,904,bz-60);                                                                        // a panel under inspection
-  box(g,460,460,60,std(0x3a3f47,.7),bx+700,470,bz-650);box(g,460,60,460,std(0x3a3f47,.7),bx+700,450,bz-480);                       // chair
+  cyl(g,8,8,520,fr,bx+500,1150,bz+200);box(g,240,40,120,dk,bx+500,1410,bz+120);                                              // inspection lamp
+  box(g,380,8,280,std(0x0f5a31,.6),bx-500,904,bz-60);                                                                        // a panel under inspection
+  box(g,460,460,60,std(0x3a3f47,.7),bx+900,470,bz-650);box(g,460,60,460,std(0x3a3f47,.7),bx+900,450,bz-480);                       // chair
+  box(g,1200,1900,500,std(0xd5dadf,.5,.2),-700,950,bz+150);label(g,'QA',300,120,-700,1500,bz-102,{bg:'#3a3f47',fg:'#fff',pw:400,size:.6});   // document / sample cabinet
   // remote PC desk (same screen as the AOI)
-  const px=-2450,pz=2050;box(g,1000,40,600,tbl,px,760,pz);[[-450,-250],[450,-250],[-450,250],[450,250]].forEach(p=>box(g,40,740,40,fr,px+p[0],370,pz+p[1]));
+  const px=-4200,pz=4300;box(g,1000,40,600,tbl,px,760,pz);[[-450,-250],[450,-250],[-450,250],[450,250]].forEach(p=>box(g,40,740,40,fr,px+p[0],370,pz+p[1]));
   box(g,620,400,40,dk,px,1110,pz-120);cyl(g,18,18,160,dk,px,860,pz-150);box(g,420,14,150,std(0xe6e8ea,.5),px,790,pz+120);
   const scr=new THREE.Mesh(new THREE.PlaneGeometry(580,362),new THREE.MeshBasicMaterial({map:AOI_.A.monTex,toneMapped:false}));scr.position.set(px,1110,pz-98);g.add(scr);
   label(g,T('z_pc'),520,60,px,1360,pz-120,{bg:'#1e6fd9',fg:'#fff',pw:700,size:.55});
-  // defect magazines after sorting: rack along the right part of the back wall
-  makeRack('room',T('z_roomRack'),T('z_roomRack2'),'#c8202a',-1180,3500,-1,2,3,{entry:[-1600,AZF],path:[[-1600,1900]],z:3000});
-  LOC.door=mkLoc([-1600,AZF],[[-1600,1900]],0);
-  LOC.bench=mkLoc([-1600,AZF],[[-1600,1900],[bx,3000]],0);LOC.pc=mkLoc([-1600,AZF],[[-1600,1900],[px,2650]],PI);}
+  // defect magazines after sorting: rack on the right side of the room
+  makeRack('room',T('z_roomRack'),T('z_roomRack2'),'#c8202a',-1800,6100,-1,3,3,{entry:[DX,AZF],path:[[DX,IN]],z:5500});
+  LOC.door=mkLoc([DX,AZF],[[DX,IN]],0);
+  LOC.bench=mkLoc([DX,AZF],[[DX,IN],[bx,6300]],0);LOC.pc=mkLoc([DX,AZF],[[DX,IN],[px,4900]],PI);}
 
 /* ---------- simplified SMT line (where the handler normally works) ---------- */
-function buildOtherLine(){const g=new THREE.Group();FLOOR.add(g);const z=-3800,body=std(0xdfe3e7,.55,.05),band=std(0x1e6fd9,.5);let x=3700;
+function buildOtherLine(){const g=new THREE.Group();FLOOR.add(g);const z=-7600,body=std(0xdfe3e7,.55,.05),band=std(0x1e6fd9,.5);let x=5200;
   [['PRINTER',1180],['SPI',1000],['PLACEMENT',1300],['PLACEMENT',1300],['REFLOW',2400],['AOI',1250]].forEach(([n,L])=>{
     box(g,L-30,1450,1200,body,x+L/2,725+75,z);box(g,L-30,90,8,band,x+L/2,1150,z+604,NOSH);
     label(g,n,Math.min(L-100,700),70,x+L/2,1150,z+609,{bg:'#1e6fd9',fg:'#fff',pw:900,size:.6,weight:'900'});
     box(g,L,8,320,std(0x2b2f36,.6,.3),x+L/2,950,z,NOSH);x+=L;});
-  label(g,T('z_other'),1800,150,6000,1900,z+609,{bg:'#3a3f47',fg:'#fff',pw:1600,size:.45,weight:'900'});
-  LOC.hHome=mkLoc([EXW,AZB],[[3900,AZB],[4300,-2950]],PI);}
+  label(g,T('z_other'),1800,150,7500,1900,z+609,{bg:'#3a3f47',fg:'#fff',pw:1600,size:.45,weight:'900'});
+  LOC.hHome=mkLoc([EXW,AZB],[[5800,AZB],[5800,z+850]],PI);}
 
 /* ---------- build everything around the line ---------- */
 function buildFloor(){
-  FLOOR=new THREE.Group();scene.add(FLOOR);MAGROOT=new THREE.Group();scene.add(MAGROOT);RK={};LOC={};OFFMAGS=[];HQ=[];HACT=null;JUDGE={req:false,atPC:false};SPAREUSED=0;
-  const viaL={entry:[-EXW,AZB],path:[[-EXW,-2350]],z:-2350},viaR={entry:[EXW,AZB],path:[[EXW,-2350]],z:-2350};
-  makeRack('pentru','PENTRU SORTARE',T('z_in'),'#1e6fd9',-2900,-1750,1,6,3);
-  makeRack('sortat','SORTAT',T('z_out'),'#1f9e55',-2900,-2600,1,6,3,viaL);
-  makeRack('defect',T('z_def'),T('z_def2'),'#c8202a',260,-1750,1,6,3);
-  makeRack('empty',T('z_empty'),T('z_empty2'),'#5b7fa8',260,-2600,1,6,3,viaR);
+  FLOOR=new THREE.Group();scene.add(FLOOR);MAGROOT=new THREE.Group();scene.add(MAGROOT);RK={};LOC={};OFFMAGS=[];HQ=[];HACT=null;JUDGE={req:false,atPC:false};SPAREUSED=0;DEMO=0;
+  // two rack groups, 1.56 m apart; two rows each, 1.2 m apart; 2 m behind the line
+  const viaL={entry:[-EXW,AZB],path:[[-EXW,RAZ]],z:RAZ},viaR={entry:[EXW,AZB],path:[[EXW,RAZ]],z:RAZ};
+  makeRack('pentru','PENTRU SORTARE',T('z_in'),'#1e6fd9',-3600,RZ1,1,6,3);
+  makeRack('sortat','SORTAT',T('z_out'),'#1f9e55',-3600,RZ2,1,6,3,viaL);
+  makeRack('defect',T('z_def'),T('z_def2'),'#c8202a',600,RZ1,1,6,3);
+  makeRack('empty',T('z_empty'),T('z_empty2'),'#5b7fa8',600,RZ2,1,6,3,viaR);
   // spare empty magazines (only used if the empty-magazine area runs out)
-  {const g=new THREE.Group();FLOOR.add(g);box(g,520,500,520,std(0x4a5058,.6,.3),3450,250,-2150);label(g,T('z_spare'),600,70,3450,620,-1885,{bg:'#5b7fa8',fg:'#fff',pw:800,size:.5});
-   LOC.spare=mkLoc([EXW,AZB],[[3450,AZB],[3450,-1760]],PI);}
+  {const g=new THREE.Group();FLOOR.add(g);box(g,520,500,520,std(0x4a5058,.6,.3),3750,250,RZ1-250);label(g,T('z_spare'),600,70,3750,620,RZ1+15,{bg:'#5b7fa8',fg:'#fff',pw:800,size:.5});
+   LOC.spare=mkLoc([3750,AZB],[[3750,RZ1+330]],PI);}
   buildRoom();buildOtherLine();
   // the full magazines waiting to be sorted
   let n=0;for(let i=0;i<E.mags;i++){const bs=new Array(MG.slots).fill(null);
@@ -262,7 +271,7 @@ function* hFromMachine(p,mach,i){yield* toMachine(p,mach,i);const m=takeFromMach
 function* hToMachine(p,mach,i){yield* toMachine(p,mach,i);const m=yield* putDown(p,slotWorld(mach,i),0,.8);putIntoMachine(mach,i,m);}
 function* hEmptyMag(p){const j=RK.empty.first();
   if(j>=0){p.status=T('h_getEmpty');yield* hFromRack(p,RK.empty,j);return;}
-  p.status=T('h_spare');yield* goTo(p,LOC.spare);SPAREUSED++;log(T('l_spare'),'cl');const m=newMag();m.g.position.set(3450,520,-2150);yield* pickUp(p,m);}
+  p.status=T('h_spare');yield* goTo(p,LOC.spare);SPAREUSED++;log(T('l_spare'),'cl');const m=newMag();m.g.position.set(3750,520,RZ1-250);yield* pickUp(p,m);}
 function* doTask(p,t){
   if(t.t==='load'){for(let i=0;i<3;i++){if(LOADER_.mags[i].present)continue;const j=RK.pentru.first();if(j<0)break;
       p.status=T('h_load',{n:i+1});yield* hFromRack(p,RK.pentru,j);yield* hToMachine(p,LOADER_,i);log(T('l_hLoad',{n:i+1}),'ok');}}
@@ -289,6 +298,12 @@ function* techRun(p){
     if(j>=0&&RK.room.free()>=0){p.status=T('t_fetch');yield* hFromRack(p,RK.defect,j);p.status=T('t_carry');yield* hToRack(p,RK.room);log(T('l_tRoom'),'ng');continue;}
     if(p.loc!==LOC.bench){p.status=T('t_back');yield* goTo(p,LOC.bench,()=>JUDGE.req&&!p.carry&&inRoom(p));continue;}
     p.mode='work';p.status=T('t_work');yield FRAME;}}
+
+/* ---------- demo: fill the defect magazine (Mag 3) to see the handler and the technician at work ---------- */
+let DEMO=0;
+function demoFillDefect(){const mg=UNL.mags[2];if(!mg.present||magCount(mg)>=E.cap)return false;
+  for(let k=E.cap-1;k>=0&&magCount(mg)<E.cap;k--){if(mg.boards[k])continue;const b=newBoard(0);b.id='DEMO-'+String(++DEMO).padStart(3,'0');b.code=b.id;b.marked=true;drawMark(b,1);b.result='BAD';b.demo=true;b.inMag=true;mg.boards[k]=b;}
+  log(T('l_demo',{n:E.cap}),'ng');unlCalls();return true;}
 
 /* ---------- per frame ---------- */
 function floorUpdate(dt){offMagBoards();PEOPLE.forEach(p=>updatePerson(p,dt));}
@@ -328,7 +343,7 @@ const I18N={
   l_start:'Line started · {side} · {prog} · width {w} mm · pitch {p}',l_load:'{sn} out of loader (magazine {m}, position {s})',l_flip:'{sn} flipped at {f}',l_bypass:'{sn} bypass at {f}',
   l_scan:'{sn} code read',l_aoi:'{sn} AOI result: {r}',l_mark:'{sn} marked for judgement',l_dec:'{sn} operator decision: {d}',l_store:'{sn} → Magazine {n}',l_full:'Magazine {n} full – line stopped',
   l_repl:'Magazine {n} replaced',l_done:'Run complete: {g} good, {b} defect',GOOD:'GOOD',BAD:'BAD',sum_side:'Side',sum_prog:'Program',sum_w:'Width',
-  count:'Magazines to sort',magsNote:'every magazine is full',z_room:'ANALYSIS ROOM',z_pc:'REMOTE PC',z_roomRack:'DEFECT MAGAZINES',z_roomRack2:'after sorting — quality check',z_other:'OTHER SMT LINE',z_def:'DEFECT LINE',z_def2:'defect magazines → analysis room',z_empty:'EMPTY MAGAZINES',z_empty2:'from the loader, reused in the unloader',z_spare:'SPARE EMPTY MAGAZINES',p_hand:'Handler',p_tech:'Quality technician',h_work:'working at the other SMT line',t_work:'quality work at the microscope',h_back:'back to the other line',l_call:'Handler called: {what}',job_load:'load 3 magazines into the loader',job_loader:'loader magazine empty',job_good:'good magazines full',job_bad:'defect magazine full',h_getEmpty:'fetching an empty magazine',h_spare:'no empty magazine – taking a spare one',l_spare:'Empty-magazine area was empty – spare magazine used',h_load:'loading loader position {n}',l_hLoad:'Handler loaded a full magazine into loader position {n}',h_unloadEmpty:'taking the empty magazine out of loader position {n}',l_hEmpty:'Empty magazine from loader position {n} → empty-magazine area',h_toSortat:'carrying good magazine {n} to SORTAT',h_toDefect:'carrying defect magazine to the defect line',l_hSortat:'Good magazine {n} → SORTAT',l_hDefect:'Defect magazine → defect line',h_putEmpty:'putting an empty magazine into unloader position {n}',l_hPutEmpty:'Empty magazine in unloader position {n}',t_toPC:'walking to the remote PC',t_atPC:'judging at the remote PC',t_fetch:'fetching a defect magazine',t_carry:'carrying the defect magazine to the analysis room',t_back:'back to the microscope',l_tWalk:'Quality technician walks to the remote PC',l_tReady:'Technician at the remote PC – decide PASS or FAIL',l_tRoom:'Defect magazine taken to the analysis room',jWait:'The quality technician is walking to the remote PC in the analysis room…',jReady:'The technician is at the remote PC — the same screen is shown on the AOI and on the remote PC.',c_toSort:'Magazines to sort',c_sortat:'SORTAT (good magazines)',c_defl:'Defect line',c_emptyA:'Empty magazines',c_room:'In analysis room',people:'People',st_wait:'WAITING FOR HANDLER',s_waitmag:'WAITING FOR MAGAZINE',s_waitHandler:'WAITING FOR HANDLER',vRoom:'Analysis room',vHand:'Handler',mon_judge:'JUDGEMENT REQUIRED',mon_wait:'technician on the way…',mon_ready:'technician at remote PC',sum_mags:'Magazines sorted',sum_sortat:'Good magazines → SORTAT',sum_def:'Defect magazines',stTitle:'LINE STATUS',q_title:'Graphics quality',q_auto:'Auto',q_high:'High',q_low:'Low',q_note:'Auto switches to Low (no shadows, lower resolution) if the device is too slow.',ld_build:'Building machines…',ld_gfx:'Preparing graphics…',ld_ready:'Ready',pw:'pitch',cp:'capacity',cycK:'CYCLE TIME · SORTING',cyc1:'{n} panels/h · lead time {t} s',cyc0:'first panel in progress',hint:'Drag = rotate · Wheel = zoom · Right-drag = pan · Mark a panel while it is inside the AOI'},
+  count:'Magazines to sort',magsNote:'every magazine is full',z_room:'ANALYSIS ROOM',z_pc:'REMOTE PC',z_roomRack:'DEFECT MAGAZINES',z_roomRack2:'after sorting — quality check',z_other:'OTHER SMT LINE',z_def:'DEFECT LINE',z_def2:'defect magazines → analysis room',z_empty:'EMPTY MAGAZINES',z_empty2:'from the loader, reused in the unloader',z_spare:'SPARE EMPTY MAGAZINES',p_hand:'Handler',p_tech:'Quality technician',h_work:'working at the other SMT line',t_work:'quality work at the microscope',h_back:'back to the other line',l_call:'Handler called: {what}',job_load:'load 3 magazines into the loader',job_loader:'loader magazine empty',job_good:'good magazines full',job_bad:'defect magazine full',h_getEmpty:'fetching an empty magazine',h_spare:'no empty magazine – taking a spare one',l_spare:'Empty-magazine area was empty – spare magazine used',h_load:'loading loader position {n}',l_hLoad:'Handler loaded a full magazine into loader position {n}',h_unloadEmpty:'taking the empty magazine out of loader position {n}',l_hEmpty:'Empty magazine from loader position {n} → empty-magazine area',h_toSortat:'carrying good magazine {n} to SORTAT',h_toDefect:'carrying defect magazine to the defect line',l_hSortat:'Good magazine {n} → SORTAT',l_hDefect:'Defect magazine → defect line',h_putEmpty:'putting an empty magazine into unloader position {n}',l_hPutEmpty:'Empty magazine in unloader position {n}',t_toPC:'walking to the remote PC',t_atPC:'judging at the remote PC',t_fetch:'fetching a defect magazine',t_carry:'carrying the defect magazine to the analysis room',t_back:'back to the microscope',l_tWalk:'Quality technician walks to the remote PC',l_tReady:'Technician at the remote PC – decide PASS or FAIL',l_tRoom:'Defect magazine taken to the analysis room',jWait:'The quality technician is walking to the remote PC in the analysis room…',jReady:'The technician is at the remote PC — the same screen is shown on the AOI and on the remote PC.',c_toSort:'Magazines to sort',c_sortat:'SORTAT (good magazines)',c_defl:'Defect line',c_emptyA:'Empty magazines',c_room:'In analysis room',people:'People',st_wait:'WAITING FOR HANDLER',s_waitmag:'WAITING FOR MAGAZINE',s_waitHandler:'WAITING FOR HANDLER',vRoom:'Analysis room',vHand:'Handler',mon_judge:'JUDGEMENT REQUIRED',mon_wait:'technician on the way…',mon_ready:'technician at remote PC',sum_mags:'Magazines sorted',sum_sortat:'Good magazines → SORTAT',sum_def:'Defect magazines',demoT:'Demo',demoBtn:'Fill defect magazine (Mag 3)',demoNote:'Fills Magazine 3 with demo defect panels (not counted in the run) so you can watch the handler carry it to the defect line and the quality technician take it to the analysis room.',l_demo:'Demo: Magazine 3 filled with {n} defect panels',mini:'Minimise / restore',stTitle:'LINE STATUS',q_title:'Graphics quality',q_auto:'Auto',q_high:'High',q_low:'Low',q_note:'Auto switches to Low (no shadows, lower resolution) if the device is too slow.',ld_build:'Building machines…',ld_gfx:'Preparing graphics…',ld_ready:'Ready',pw:'pitch',cp:'capacity',cycK:'CYCLE TIME · SORTING',cyc1:'{n} panels/h · lead time {t} s',cyc0:'first panel in progress',hint:'Drag = rotate · Wheel = zoom · Right-drag = pan · Mark a panel while it is inside the AOI'},
  ro:{title:'LINIE DE SORTARE AOI',sub:'Sortare automată offline: plăcile suspecte sunt încărcate în magazii, inspectate de AOI și sortate în magazii pentru plăci bune și defecte. Fiecare placă este bună, cu excepția celor marcate în AOI și evaluate de operator.',
   lang:'Limbă',setup:'Configurare linie',setAct:'Activează configurarea liniei',setOff:'Configurare dezactivată — implicit: față TOP, flippere în bypass, magazie 212 mm, pas 3, Program 1.',
   side:'Fața inspectată',prog:'Program AOI',choose:'— alegeți —',magW:'Lățime magazie (mm)',pitch:'Pas magazie',convW:'Lățime conveior / flipper',flipMode:'Flippere',
@@ -348,7 +363,7 @@ const I18N={
   l_start:'Linie pornită · {side} · {prog} · lățime {w} mm · pas {p}',l_load:'{sn} scoasă din încărcător (magazia {m}, poziția {s})',l_flip:'{sn} întoarsă la {f}',l_bypass:'{sn} bypass la {f}',
   l_scan:'{sn} cod citit',l_aoi:'{sn} rezultat AOI: {r}',l_mark:'{sn} marcată pentru evaluare',l_dec:'{sn} decizia operatorului: {d}',l_store:'{sn} → Magazia {n}',l_full:'Magazia {n} plină – linia s-a oprit',
   l_repl:'Magazia {n} înlocuită',l_done:'Rulare finalizată: {g} bune, {b} defecte',GOOD:'BUNĂ',BAD:'DEFECTĂ',sum_side:'Față',sum_prog:'Program',sum_w:'Lățime',
-  count:'Magazii de sortat',magsNote:'fiecare magazie este plină',z_room:'CAMERA DE ANALIZĂ',z_pc:'PC LA DISTANȚĂ',z_roomRack:'MAGAZII DEFECTE',z_roomRack2:'după sortare — verificare calitate',z_other:'ALTĂ LINIE SMT',z_def:'LINIA DEFECTE',z_def2:'magazii defecte → camera de analiză',z_empty:'MAGAZII GOALE',z_empty2:'din încărcător, refolosite în descărcător',z_spare:'MAGAZII GOALE DE REZERVĂ',p_hand:'Manipulant',p_tech:'Tehnician calitate',h_work:'lucrează la cealaltă linie SMT',t_work:'activitate de calitate la microscop',h_back:'se întoarce la cealaltă linie',l_call:'Manipulant chemat: {what}',job_load:'încarcă 3 magazii în încărcător',job_loader:'magazie goală în încărcător',job_good:'magaziile bune sunt pline',job_bad:'magazia de defecte este plină',h_getEmpty:'aduce o magazie goală',h_spare:'nicio magazie goală – ia una de rezervă',l_spare:'Zona de magazii goale era goală – s-a folosit o magazie de rezervă',h_load:'încarcă poziția {n} a încărcătorului',l_hLoad:'Manipulantul a încărcat o magazie plină în poziția {n}',h_unloadEmpty:'scoate magazia goală din poziția {n} a încărcătorului',l_hEmpty:'Magazie goală din poziția {n} → zona de magazii goale',h_toSortat:'duce magazia bună {n} la SORTAT',h_toDefect:'duce magazia de defecte la linia defecte',l_hSortat:'Magazia bună {n} → SORTAT',l_hDefect:'Magazia de defecte → linia defecte',h_putEmpty:'pune o magazie goală în poziția {n} a descărcătorului',l_hPutEmpty:'Magazie goală în poziția {n} a descărcătorului',t_toPC:'merge la PC-ul la distanță',t_atPC:'evaluează la PC-ul la distanță',t_fetch:'aduce o magazie de defecte',t_carry:'duce magazia de defecte în camera de analiză',t_back:'se întoarce la microscop',l_tWalk:'Tehnicianul de calitate merge la PC-ul la distanță',l_tReady:'Tehnicianul este la PC – decideți TRECE sau RESPINS',l_tRoom:'Magazia de defecte dusă în camera de analiză',jWait:'Tehnicianul de calitate merge la PC-ul din camera de analiză…',jReady:'Tehnicianul este la PC — același ecran apare pe AOI și pe PC-ul la distanță.',c_toSort:'Magazii de sortat',c_sortat:'SORTAT (magazii bune)',c_defl:'Linia defecte',c_emptyA:'Magazii goale',c_room:'În camera de analiză',people:'Oameni',st_wait:'AȘTEAPTĂ MANIPULANTUL',s_waitmag:'AȘTEAPTĂ MAGAZIE',s_waitHandler:'AȘTEAPTĂ MANIPULANTUL',vRoom:'Camera de analiză',vHand:'Manipulant',mon_judge:'EVALUARE NECESARĂ',mon_wait:'tehnicianul vine…',mon_ready:'tehnician la PC',sum_mags:'Magazii sortate',sum_sortat:'Magazii bune → SORTAT',sum_def:'Magazii de defecte',stTitle:'STARE LINIE',q_title:'Calitate grafică',q_auto:'Auto',q_high:'Înaltă',q_low:'Scăzută',q_note:'Auto trece pe Scăzută (fără umbre, rezoluție mai mică) dacă dispozitivul este prea lent.',ld_build:'Se construiesc utilajele…',ld_gfx:'Se pregătește grafica…',ld_ready:'Gata',pw:'pas',cp:'capacitate',cycK:'TIMP DE CICLU · SORTARE',cyc1:'{n} plăci/h · timp de tranzit {t} s',cyc0:'prima placă în lucru',hint:'Trageți = rotire · Rotiță = zoom · Clic dreapta = deplasare · Marcați o placă cât timp este în AOI'}
+  count:'Magazii de sortat',magsNote:'fiecare magazie este plină',z_room:'CAMERA DE ANALIZĂ',z_pc:'PC LA DISTANȚĂ',z_roomRack:'MAGAZII DEFECTE',z_roomRack2:'după sortare — verificare calitate',z_other:'ALTĂ LINIE SMT',z_def:'LINIA DEFECTE',z_def2:'magazii defecte → camera de analiză',z_empty:'MAGAZII GOALE',z_empty2:'din încărcător, refolosite în descărcător',z_spare:'MAGAZII GOALE DE REZERVĂ',p_hand:'Manipulant',p_tech:'Tehnician calitate',h_work:'lucrează la cealaltă linie SMT',t_work:'activitate de calitate la microscop',h_back:'se întoarce la cealaltă linie',l_call:'Manipulant chemat: {what}',job_load:'încarcă 3 magazii în încărcător',job_loader:'magazie goală în încărcător',job_good:'magaziile bune sunt pline',job_bad:'magazia de defecte este plină',h_getEmpty:'aduce o magazie goală',h_spare:'nicio magazie goală – ia una de rezervă',l_spare:'Zona de magazii goale era goală – s-a folosit o magazie de rezervă',h_load:'încarcă poziția {n} a încărcătorului',l_hLoad:'Manipulantul a încărcat o magazie plină în poziția {n}',h_unloadEmpty:'scoate magazia goală din poziția {n} a încărcătorului',l_hEmpty:'Magazie goală din poziția {n} → zona de magazii goale',h_toSortat:'duce magazia bună {n} la SORTAT',h_toDefect:'duce magazia de defecte la linia defecte',l_hSortat:'Magazia bună {n} → SORTAT',l_hDefect:'Magazia de defecte → linia defecte',h_putEmpty:'pune o magazie goală în poziția {n} a descărcătorului',l_hPutEmpty:'Magazie goală în poziția {n} a descărcătorului',t_toPC:'merge la PC-ul la distanță',t_atPC:'evaluează la PC-ul la distanță',t_fetch:'aduce o magazie de defecte',t_carry:'duce magazia de defecte în camera de analiză',t_back:'se întoarce la microscop',l_tWalk:'Tehnicianul de calitate merge la PC-ul la distanță',l_tReady:'Tehnicianul este la PC – decideți TRECE sau RESPINS',l_tRoom:'Magazia de defecte dusă în camera de analiză',jWait:'Tehnicianul de calitate merge la PC-ul din camera de analiză…',jReady:'Tehnicianul este la PC — același ecran apare pe AOI și pe PC-ul la distanță.',c_toSort:'Magazii de sortat',c_sortat:'SORTAT (magazii bune)',c_defl:'Linia defecte',c_emptyA:'Magazii goale',c_room:'În camera de analiză',people:'Oameni',st_wait:'AȘTEAPTĂ MANIPULANTUL',s_waitmag:'AȘTEAPTĂ MAGAZIE',s_waitHandler:'AȘTEAPTĂ MANIPULANTUL',vRoom:'Camera de analiză',vHand:'Manipulant',mon_judge:'EVALUARE NECESARĂ',mon_wait:'tehnicianul vine…',mon_ready:'tehnician la PC',sum_mags:'Magazii sortate',sum_sortat:'Magazii bune → SORTAT',sum_def:'Magazii de defecte',demoT:'Demonstrație',demoBtn:'Umple magazia de defecte (Mag 3)',demoNote:'Umple Magazia 3 cu plăci defecte demonstrative (nu intră în rulare) ca să vedeți cum manipulantul o duce la linia defecte și tehnicianul o duce în camera de analiză.',l_demo:'Demonstrație: Magazia 3 umplută cu {n} plăci defecte',mini:'Minimizează / restaurează',stTitle:'STARE LINIE',q_title:'Calitate grafică',q_auto:'Auto',q_high:'Înaltă',q_low:'Scăzută',q_note:'Auto trece pe Scăzută (fără umbre, rezoluție mai mică) dacă dispozitivul este prea lent.',ld_build:'Se construiesc utilajele…',ld_gfx:'Se pregătește grafica…',ld_ready:'Gata',pw:'pas',cp:'capacitate',cycK:'TIMP DE CICLU · SORTARE',cyc1:'{n} plăci/h · timp de tranzit {t} s',cyc0:'prima placă în lucru',hint:'Trageți = rotire · Rotiță = zoom · Clic dreapta = deplasare · Marcați o placă cât timp este în AOI'}
 };
 let LANG=(()=>{try{return localStorage.getItem('smt-lang')||'en';}catch(e){return 'en';}})();
 const T=(k,o)=>{let s=(I18N[LANG][k]??I18N.en[k]??k);if(o)for(const q in o)s=s.split('{'+q+'}').join(o[q]);return s;};
@@ -684,19 +699,31 @@ function* scanRun(m){
   while(true){while(!m.inbox.length){m.st='s_wait';yield FRAME;}const b=m.inbox.shift();m.busy=true;
     m.st='s_in';yield* conveyTo(b,m.X(DM_X-DM_X*PSCALE));m.st='s_read';m.read[0]=1;yield .6;m.read[0]=0;m.last=b.id;log(T('l_scan',{sn:b.id}),'ok');
     m.st='s_out';yield* conveyTo(b,m.X(m.L/2-BW/2-10));yield* hand(m,b);while(b.alive&&b.x<m.x1)yield FRAME;m.busy=false;}}
+/* AOI inspection — the same sequence as the AOI page of the catalogue:
+   2 fiducial marks, then a 5 × 4 grid of 58.6 mm fields of view in snake order; at every FOV
+   2D images under white coax / red / green / blue rings / side cameras, then 4 moiré 3D phases. */
+const FOV=58.56,NC=5,NR=4,PH2D=[['WHITE COAX',0xffffff,0],['RED RING',0xff4a4a,1],['GREEN RING',0x4aff7a,2],['BLUE RING',0x5a8aff,3],['SIDE CAMS ×4',0xfff0cc,9]];
+const tileOk=new THREE.MeshBasicMaterial({color:0x30ff80,transparent:true,opacity:.13,depthWrite:false}),tileNg=new THREE.MeshBasicMaterial({color:0xff3040,transparent:true,opacity:.22,depthWrite:false});
+let TILES=null;
+function clearTiles(){if(TILES){TILES.children.forEach(t=>t.geometry.dispose());scene.remove(TILES);}TILES=new THREE.Group();scene.add(TILES);}
+function addTile(m,x,z,w,d,ng){const t=new THREE.Mesh(FLAT(w-1,d-1),ng?tileNg:tileOk);t.position.set(m.X(x),CONV_Y+BT*PSCALE+.3,z);t.layers.set(1);TILES.add(t);}
+function* moveHead(m,x,z){const x0=m.gx,z0=m.gz,d=Math.hypot(x-x0,z-z0),Tm=Math.max(.1,d/1100+.07);let t=0;
+  while(t<Tm){t+=yield FRAME;const k=ease(Math.min(1,t/Tm));m.gx=x0+(x-x0)*k;m.gz=z0+(z-z0)*k;}}
 function* aoiCapture(m){const fx=m.fx;
-  for(const c of [[0xff4a4a,1],[0x4aff7a,2],[0x5a8aff,3],[0xffffff,0]]){fx.color.setHex(c[0]);fx.ring=c[1];fx.moire=-1;fx.power=1;yield .04;fx.power=0;yield .012;}
-  for(let k=0;k<2;k++){fx.color.setHex(0xbfe0ff);fx.ring=-1;fx.moire=k*2;fx.power=.5;yield .06;}fx.moire=-1;fx.power=0;}
+  for(const p of PH2D){fx.label='2D · '+p[0];fx.color.setHex(p[1]);fx.ring=p[2];fx.moire=-1;fx.power=1;yield .05;fx.power=0;yield .018;}
+  for(let k=0;k<4;k++){fx.label='3D MOIRÉ · '+(k*90)+'°';fx.color.setHex(0xbfe0ff);fx.ring=-1;fx.moire=k;fx.power=.5;yield .1;}
+  fx.moire=-1;fx.power=0;fx.label='ANALYSING';}
 function* aoiRun(m){
   while(true){while(!m.inbox.length){m.st='s_wait';yield FRAME;}const b=m.inbox.shift();m.busy=true;
-    m.st='s_in';yield* conveyTo(b,m.X(0));m.cur=b;m.canMark=true;m.st='s_insp';
-    const nx=3,nz=2,sx=(BW-58.56)/Math.max(1,nx-1),sz=(BD-58.56)/Math.max(1,nz-1);
-    for(let r=0;r<nz;r++)for(let c=0;c<nx;c++){const cc=r%2?nx-1-c:c,tx=-BW/2+29.28+cc*sx,tz=LZ[0]-BD/2+29.28+r*sz,x0=m.gx,z0=m.gz;
-      yield* tw(.08,k=>{m.gx=lerp(x0,tx,k);m.gz=lerp(z0,tz,k);});yield* aoiCapture(m);}
-    m.canMark=false;CNT.inspected++;const rec=RECORDS.find(r=>r.b===b);rec.aoi=b.judged?T('BAD'):T('GOOD');
+    m.st='s_in';yield* conveyTo(b,m.X(0));m.cur=b;m.canMark=true;m.st='s_insp';b.forceFull=true;clearTiles();m.fovI=0;
+    for(const f of KIT.FIDS.slice(0,2)){yield* moveHead(m,f.x*PSCALE,LZ[0]+f.z*PSCALE);const fx=m.fx;fx.label='FIDUCIAL MARK';fx.color.setHex(0xffffff);fx.ring=0;fx.power=1;yield .09;fx.power=0;yield .05;}
+    const SX=(BW-FOV)/(NC-1),SZ=(BD-FOV)/(NR-1);
+    for(let r=0;r<NR;r++)for(let c=0;c<NC;c++){const cc=r%2?NC-1-c:c,x=-BW/2+FOV/2+cc*SX,z=-BD/2+FOV/2+r*SZ;
+      yield* moveHead(m,x,LZ[0]+z);yield .025;yield* aoiCapture(m);addTile(m,x,LZ[0]+z,SX,SZ,b.result==='BAD');m.fovI++;}
+    m.fx.label='—';m.canMark=false;CNT.inspected++;const rec=RECORDS.find(r=>r.b===b);rec.aoi=b.judged?T('BAD'):T('GOOD');
     if(!b.judged)log(T('l_aoi',{sn:b.id,r:T('GOOD')}),'ok');
     m.cur=null;m.st='s_out';const x0=m.gx,z0=m.gz;run(tw(.4,k=>{m.gx=lerp(x0,0,k);m.gz=lerp(z0,LZ[0],k);}));
-    yield* conveyTo(b,m.X(m.L/2-BW/2-10));yield* hand(m,b);while(b.alive&&b.x<m.x1)yield FRAME;m.busy=false;}}
+    yield* conveyTo(b,m.X(m.L/2-BW/2-10));b.forceFull=false;clearTiles();yield* hand(m,b);while(b.alive&&b.x<m.x1)yield FRAME;m.busy=false;}}
 function magCount(mg){return mg.boards.filter(Boolean).length;}
 function pickMag(b){const c=E.cap,ok=i=>UNL.mags[i].present&&magCount(UNL.mags[i])<c;if(b.result==='BAD')return ok(2)?2:-1;return ok(0)?0:ok(1)?1:-1;}
 function unlCalls(){const c=E.cap,full=i=>UNL.mags[i].present&&magCount(UNL.mags[i])>=c;if(full(0)&&full(1))callHandler('UG',{t:'good'});if(full(2))callHandler('UB',{t:'bad'});}
@@ -727,7 +754,7 @@ function markPanel(){if(!started||!AOI_.cur||!AOI_.canMark||AOI_.cur.judged||hol
 function judgeDom(){const r=JUDGE.req&&JUDGE.atPC;$('jWait').textContent=T(r?'jReady':'jWait');$('jWait').className='note '+(r?'ok':'cl');$('jPass').disabled=!r;$('jFail').disabled=!r;}
 function judgeReady(){judgeDom();log(T('l_tReady'),'cl');drawAoiMonitor();}
 function decide(good){const b=AOI_.cur;if(hold!=='judge'||!b||!JUDGE.atPC)return;b.judged=true;b.result=good?'GOOD':'BAD';CNT.judged++;
-  log(T('l_dec',{sn:b.id,d:T(good?'GOOD':'BAD')}),good?'ok':'ng');$('judge').classList.remove('show');hold=null;AOI_.st='s_insp';JUDGE={req:false,atPC:false};drawAoiMonitor();}
+  log(T('l_dec',{sn:b.id,d:T(good?'GOOD':'BAD')}),good?'ok':'ng');if(!good&&TILES)TILES.children.forEach(t=>t.material=tileNg);$('judge').classList.remove('show');hold=null;AOI_.st='s_insp';JUDGE={req:false,atPC:false};drawAoiMonitor();}
 function finishRun(){if(runDone)return;runDone=true;const tot=CNT.good+CNT.bad;
   log(T('l_done',{g:CNT.good,b:CNT.bad}),'ok');
   $('dBody').innerHTML=[[T('c_load'),CNT.loaded],[T('c_ins'),CNT.inspected],[T('c_good'),CNT.good],[T('c_bad'),CNT.bad],[T('c_judge'),CNT.judged],['% '+T('pctNok'),(tot?(CNT.bad/tot*100).toFixed(1):'0.0')+' %'],
@@ -797,8 +824,8 @@ $('bXray').onclick=()=>{xray=!xray;applyXray();ui(true);};
 $('bLab').onclick=()=>{showTags=!showTags;if(!showTags)tags.forEach(t=>t.el.style.display='none');ui(true);};
 let tween=null,follow=null;
 function flyTo(p,t,dur=1.2){tween={p0:camera.position.clone(),t0:controls.target.clone(),p1:new THREE.Vector3(...p),t1:new THREE.Vector3(...t),t:0,dur};follow=null;}
-const views={over:()=>flyTo(overPos(),[600,300,-400]),
-  room:()=>flyTo([-1600,3900,7400],[-1600,700,2700]),
+const views={over:()=>flyTo(overPos(),[-400,0,1300]),
+  room:()=>flyTo([-2500,7600,13200],[-2500,600,5400]),
   hand:()=>{const p=HAND,d=p.z<-1000?-1:1;flyTo([p.x+1400,4000,p.z+d*3300],[p.x,800,p.z]);follow={person:p};},   // look from his side of the line
   loader:()=>{const m=LOADER_;setHoods(1);flyTo([m.cx-1300,2300,2300],[m.cx,1000,-350]);},
   aoi:()=>{const m=AOI_;setHoods(1);flyTo([m.cx+650,1950,1650],[m.cx,960,120]);},
@@ -826,6 +853,7 @@ function ui(force){
   $('bStart').disabled=(started&&!stopped)||runDone||!setupValid();$('bPause').disabled=!started||stopped||runDone;$('bStop').disabled=!started||stopped||runDone;
   $('bPause').textContent=T(userPause?'RESUME':'PAUSE');$('bPause').classList.toggle('on',userPause);
   $('bMark').disabled=!(started&&AOI_.cur&&AOI_.canMark&&!AOI_.cur.judged&&!hold&&!userPause&&!stopped);
+  $('bDemo').disabled=!UNL.mags[2].present||magCount(UNL.mags[2])>=E.cap||stopped;
   $('bHood').textContent=T(hoodsOpen?'close':'covers');$('bHood').classList.toggle('on',!!hoodsOpen);$('bXray').classList.toggle('on',xray);$('bLab').classList.toggle('on',showTags);
   // status
   $('lineSt').textContent=T(ls);$('lineSt').className='pill '+(ls==='st_run'?'ok':ls==='st_ready'||ls==='st_done'?'idle':ls==='st_pause'||ls==='st_judge'||ls==='st_wait'?'cl':'ng');
@@ -841,6 +869,27 @@ function ui(force){
   SMT.cycle(avg?avg.toFixed(1)+' s':'—',avg?T('cyc1',{n:Math.round(3600/avg),t:pt.toFixed(1)}):(started?T('cyc0'):T('st_ready')),T('cycK'));
   if(force)setupDom();
 }
+
+/* ---------- inset views: TOP CAMERA · 2D and 3D HEIGHT MAP (as on the catalogue AOI page) ---------- */
+const insetCam=new THREE.OrthographicCamera(-FOV/2*255/253,FOV/2*255/253,FOV/2,-FOV/2,.5,70);insetCam.up.set(0,0,-1);insetCam.layers.enable(2);
+const insetCamH=insetCam.clone();insetCamH.layers.set(0);
+const heightMat=new THREE.ShaderMaterial({uniforms:{base:{value:CONV_Y+BT},range:{value:6}},
+  vertexShader:'varying float vh;varying vec3 vn;void main(){vec4 p=vec4(position,1.);vec3 n=normal;\n#ifdef USE_INSTANCING\np=instanceMatrix*p;n=mat3(instanceMatrix)*n;\n#endif\nvec4 w=modelMatrix*p;vh=w.y;vn=normalize(mat3(modelMatrix)*n);gl_Position=projectionMatrix*viewMatrix*w;}',
+  fragmentShader:'uniform float base;uniform float range;varying float vh;varying vec3 vn;\nvec3 jet(float t){return clamp(vec3(1.5-abs(4.*t-3.),1.5-abs(4.*t-2.),1.5-abs(4.*t-1.)),0.,1.);}\nvoid main(){float t=clamp((vh-base)/range,0.,1.);t=pow(t,.55);vec3 c=mix(vec3(.02,.05,.35),jet(t),step(.001,t));float s=.7+.3*abs(normalize(vn).y);gl_FragColor=vec4(c*s,1.);}'});
+function renderInsets(){if(!AOI_||!AOI_.A)return;const RA=SMT.rect('inset'),RB=SMT.rect('insetR');
+  const fx=AOI_.fx,b=AOI_.cur;$('insL').textContent=b?((fx.label||'LIVE').replace('2D · ','').replace('3D MOIRÉ · ','MOIRÉ ')):'IDLE';$('rec').style.opacity=fx.power>0?1:.25;$('insR').textContent=b?'FOV '+(AOI_.fovI||0)+' / '+(NC*NR):'—';
+  if(!RA&&!RB)return;const x=AOI_.X(AOI_.gx),z=AOI_.gz;insetCam.position.set(x,CONV_Y+27,z);insetCam.lookAt(x,0,z);heightMat.uniforms.base.value=CONV_Y+BT*PSCALE;
+  const det=scene.getObjectByName('aoi-detail'),hid=det&&!det.visible;if(hid)det.visible=true;   // the inner head (fringe projector) may be hidden by distance in the main view
+  renderer.setScissorTest(true);
+  if(RA){renderer.setViewport(...RA);renderer.setScissor(...RA);renderer.clear();renderer.render(scene,insetCam);}
+  if(RB){insetCamH.position.copy(insetCam.position);insetCamH.quaternion.copy(insetCam.quaternion);scene.overrideMaterial=heightMat;renderer.setViewport(...RB);renderer.setScissor(...RB);renderer.clear();renderer.render(scene,insetCamH);scene.overrideMaterial=null;}
+  renderer.setScissorTest(false);if(hid)det.visible=false;}
+/* minimise buttons: line status, title, both insets (remembered) */
+const MINS=(()=>{try{return JSON.parse(localStorage.getItem('sort-min')||'{}');}catch(e){return{};}})();
+function setMin(id,on){MINS[id]=on;try{localStorage.setItem('sort-min',JSON.stringify(MINS));}catch(e){}const el=$(id);if(!el)return;el.classList.toggle('min',on);const bt=el.querySelector('.mini');if(bt)bt.textContent=on?'+':'–';}
+['title','hud','inset','insetR'].forEach(id=>{const el=$(id);if(!el)return;let bt=el.querySelector('.mini');
+  if(!bt){bt=document.createElement('button');bt.className='mini';el.appendChild(bt);}bt.title=T('mini');bt.onclick=e=>{e.stopPropagation();setMin(id,!el.classList.contains('min'));};setMin(id,!!MINS[id]);});
+$('bDemo').onclick=()=>{demoFillDefect();ui(true);};
 
 /* ---------- 12. main loop ---------- */
 function resize(){const [w,h]=SMT.size();if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
@@ -885,12 +934,12 @@ function frame(){
   const need=RenderGate.dirty||simLive||hoodMoving||camMoved||!!tween||!!follow||ShadowSched.pending||ShadowSched.force;
   const _now=performance.now(),realDt=Math.min(1,(_now-_lastT)/1000);_lastT=_now;
   const [W,H]=SMT.size();
-  if(need){PANELS.update();ShadowSched.update(shadowSig(),performance.now()/1000);renderer.setViewport(0,0,W,H);renderer.clear();renderer.render(scene,camera);RenderGate.dirty=false;RenderGate.frames++;
+  if(need){PANELS.update();ShadowSched.update(shadowSig(),performance.now()/1000);renderer.setViewport(0,0,W,H);renderer.clear();renderer.render(scene,camera);renderInsets();RenderGate.dirty=false;RenderGate.frames++;
     if(_prevRendered)Quality.sample(realDt);}else RenderGate.skipped++;
   PerfHUD.frame(realDt,need&&_prevRendered);_prevRendered=need;
   if(need&&showTags)tags.forEach(t=>{_p.copy(t.v);t.m.g.localToWorld(_p);_p.project(camera);const vis=_p.z<1&&Math.abs(_p.x)<1&&Math.abs(_p.y)<1;t.el.style.display=vis?'block':'none';if(vis){t.el.style.left=((_p.x+1)/2*W)+'px';t.el.style.top=((1-_p.y)/2*H)+'px';}});
   uiT+=rdt;if(uiT>.15){uiT=0;ui(false);}
-  if(AOI_.A&&(AOI_._mt=(AOI_._mt||0)+rdt)>.4){AOI_._mt=0;const k=(AOI_.cur?AOI_.cur.id+AOI_.cur.judged:'-')+CNT.inspected+CNT.good+CNT.bad+LANG+E.prog;if(k!==_monKey){_monKey=k;drawAoiMonitor();RenderGate.dirty=true;}}
+  if(AOI_.A&&(AOI_._mt=(AOI_._mt||0)+rdt)>.4){AOI_._mt=0;const k=(AOI_.cur?AOI_.cur.id+AOI_.cur.judged+AOI_.fovI+AOI_.fx.label:'-')+CNT.inspected+CNT.good+CNT.bad+LANG+E.prog;if(k!==_monKey){_monKey=k;drawAoiMonitor();RenderGate.dirty=true;}}
 }
 function drawAoiMonitor(){const g=AOI_.A.monCtx,W=640,H=400;if(!g)return;g.fillStyle='#0b1220';g.fillRect(0,0,W,H);
   g.fillStyle='#1557b8';g.fillRect(0,0,W,40);g.fillStyle='#fff';g.font='700 20px Arial';g.textAlign='left';g.textBaseline='middle';g.fillText('AOI · '+E.prog+' · '+E.side,14,21);
@@ -899,8 +948,9 @@ function drawAoiMonitor(){const g=AOI_.A.monCtx,W=640,H=400;if(!g)return;g.fillS
     [['PASS','#1f9e55',20],['FAIL','#c8202a',330]].forEach(([t,c,x])=>{g.fillStyle=JUDGE.atPC?c:'#3a3f47';g.fillRect(x,240,290,80);g.fillStyle='#fff';g.font='800 34px Arial';g.textAlign='center';g.fillText(t,x+145,282);g.textAlign='left';});
     AOI_.A.monTex.needsUpdate=true;return;}
   g.font='800 54px Arial';g.fillStyle=b&&b.judged?(b.result==='BAD'?'#ff4d5a':'#3ddc84'):'#9fb4cf';g.fillText(b?(b.judged?T(b.result):T('s_insp')):T('s_wait'),20,160);
+  if(b){g.font='600 20px Arial';g.fillStyle='#4fd1ff';g.fillText((AOI_.fx.label||'')+'   FOV '+(AOI_.fovI||0)+' / '+(NC*NR),20,220);}
   g.font='500 18px Arial';g.fillStyle='#8fa3bd';g.fillText(T('c_ins')+' '+CNT.inspected+'   '+T('c_good')+' '+CNT.good+'   '+T('c_bad')+' '+CNT.bad,20,360);AOI_.A.monTex.needsUpdate=true;}
-camera.position.set(700,7600,11200);controls.target.set(600,300,-400);controls.maxDistance=26000;
+camera.position.set(0,12500,17500);controls.target.set(-400,0,1300);controls.maxDistance=34000;
 window.__sim={get E(){return E;},SET,CNT,RECORDS,get LINE(){return LINE;},get started(){return started;},get hold(){return hold;},get state(){return lineState();},
   get judgeReady(){return JUDGE.req&&JUDGE.atPC;},get racks(){return Object.fromEntries(Object.entries(RK).map(([k,R])=>[k,R.count()]));},get people(){return PEOPLE.map(p=>p.kind+': '+p.status);},get HQ(){return HQ.map(t=>t.key).concat(HACT?['*'+HACT.key]:[]);},get spare(){return SPAREUSED;},
   endTween:()=>{if(tween)tween.t=tween.dur;},start,rebuild,markPanel,decide,setLang,views,setHoods,loaderMags:()=>LOADER_.mags.map(g=>g.present?magCount(g):'-').join('/'),
@@ -934,7 +984,7 @@ function shadowSig(){if(!LOADER_)return'';const r=Math.round;
   PEOPLE.forEach(p=>s+=','+r(p.x/40)+','+r(p.z/40)+','+r(p.phase*3));OFFMAGS.forEach(m=>s+=','+r(m.g.position.x/40)+','+r(m.g.position.z/40));return s;}
 
 /* overview distance follows the screen shape: a portrait phone needs to stand further back to see the whole line */
-function overPos(){const k=Math.min(3.2,Math.max(1,1.75/camera.aspect)),T=[600,300,-400],P=[700,7600,11200];return P.map((v,i)=>T[i]+(v-T[i])*k);}
+function overPos(){const k=Math.min(3.2,Math.max(1,1.75/camera.aspect)),T=[-400,0,1300],P=[0,12500,17500];return P.map((v,i)=>T[i]+(v-T[i])*k);}
 function qDom(){document.querySelectorAll('[data-q]').forEach(b=>b.classList.toggle('on',b.dataset.q===Quality.mode));}
 
 /* loading sequence: show progress instead of a frozen blank page */
@@ -945,7 +995,7 @@ async function boot(){
   PerfHUD.init($('perf'));RenderGate.init();Quality.onChange=resize;Quality.apply(Quality.mode==='low'?'low':'high');
   document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{Quality.set(b.dataset.q);qDom();});qDom();
   $('hud').querySelector('h2').onclick=()=>$('hud').classList.toggle('open');
-  resize();camera.position.set(...overPos());controls.target.set(600,300,-400);
+  resize();camera.position.set(...overPos());controls.target.set(-400,0,1300);
   await step('ld_build',45);i18nDom();rebuild();
   await step('ld_gfx',80);renderer.compile(scene,camera);
   await step('ld_ready',100);$('loading').classList.add('done');window.__sim.ready=true;frame();}

@@ -17,7 +17,8 @@ def aoi_part():
 
 WIDTHS=[164,175,190,212];PITCH=[3,4,5]
 seg=lambda attr,vals,fmt=str:'<div class="seg2 segN">'+''.join(f'<button data-{attr}="{v}">{fmt(v)}</button>' for v in vals)+'</div>'
-extra=('<div class="sec"><h3 data-t="lang">Language</h3><div class="seg2"><button data-lang="en">English</button><button data-lang="ro">Română</button></div></div>'
+extra=('<div class="sec"><h3 data-t="demoT">Demo</h3><button id="bDemo" class="wide" data-t="demoBtn">Fill defect magazine</button><p class="note" data-t="demoNote"></p></div>'
+ '<div class="sec"><h3 data-t="lang">Language</h3><div class="seg2"><button data-lang="en">English</button><button data-lang="ro">Română</button></div></div>'
  '<div class="sec"><h3 data-t="setup">Line setup</h3>'
  '<label class="chk"><input type="checkbox" id="setAct"><span data-t="setAct">Activate line setup</span></label>'
  '<div id="setFields">'
@@ -35,7 +36,7 @@ mach=('<div class="sec"><h3 data-t="counters">Counters</h3>'
  '<div class="sec"><h3 data-t="people">Magazine flow</h3>'+''.join(f'<div class="row"><span data-t="{k}"></span><b id="{i}">0</b></div>' for k,i in [('c_toSort','cToSort'),('c_emptyA','cEmptyA'),('c_sortat','cSortat'),('c_defl','cDefl'),('c_room','cRoom')])+'</div>'
  '<div class="sec"><h3 data-t="mags">Magazines</h3>'
  +''.join(f'<div class="row"><span data-t="mag{i}"></span><b id="m{i}n">0</b></div><div class="bar {"red" if i==3 else "grn"}"><i id="m{i}b"></i></div>' for i in (1,2,3))+'</div>')
-stage=('<div id="hint" data-ov="hint"></div>'
+stage=('<div id="hint" data-ov="hint"></div>'+'<div id="inset" class="panel inset" data-ov="insets"><div class="hd"><span><i id="rec"></i>TOP CAMERA · 2D</span><span class="hr"><b id="insL">IDLE</b><button class="mini">–</button></span></div><div class="cross"></div></div>''<div id="insetR" class="panel inset" data-ov="insets"><div class="hd"><span>3D HEIGHT MAP</span><span class="hr"><b id="insR">—</b><button class="mini">–</button></span></div><div class="scale" data-top="6 mm"></div></div>'+
  '<div id="hud" class="panel" data-ov="hud"><h2 data-t="stTitle">LINE STATUS</h2>'
  '<div class="row"><span data-t="status">Line</span><span id="lineSt" class="pill idle"></span></div><div id="setLine" class="sl"></div><div id="stList"></div>'
  '<div id="log" data-ov="log"></div></div>'
@@ -66,18 +67,18 @@ css="""#hud{width:330px}#hud .sl{font-size:11px;color:var(--mut);margin:2px 0 8p
 .modal{display:none;position:absolute;inset:0;background:rgba(0,0,0,.45);z-index:9;align-items:center;justify-content:center}
 .modal.show{display:flex}
 .modal .card{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:20px 24px;min-width:360px;max-width:480px;box-shadow:var(--shadow);backdrop-filter:blur(10px)}
-.modal h3{margin:0 0 10px;font-size:16px}#jMsg{font-size:15px;font-weight:600}#jWait.cl{color:var(--warn)}#jWait.ok{color:var(--ok)}.jb button:disabled{opacity:.35;cursor:not-allowed}#stList .ppl{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}#stList .ppl .pill{max-width:210px}
+.modal h3{margin:0 0 10px;font-size:16px}#jMsg{font-size:15px;font-weight:600}.mini{position:absolute;top:8px;right:8px;width:22px;height:22px;padding:0;border:1px solid var(--line);background:var(--btn);color:var(--tx);border-radius:6px;cursor:pointer;font:700 14px/20px Arial;pointer-events:auto;z-index:2}.mini:hover{background:var(--btnh)}#title{padding-right:40px}#title.min .t2{display:none}#hud.min>:not(h2):not(.mini){display:none!important}#hud.min{padding-bottom:4px}.inset .hd{pointer-events:auto;white-space:nowrap;gap:6px}.inset .hd span:first-child{overflow:hidden;text-overflow:ellipsis}.inset .hd b{max-width:110px;overflow:hidden;text-overflow:ellipsis}.inset .hd .hr{display:flex;align-items:center;gap:6px}.inset .hd .mini{position:static;width:18px;height:18px;font:700 12px/16px Arial}.inset.min{height:24px!important}.inset.min .cross,.inset.min .scale{display:none}.sec .wide{width:100%;padding:9px;border-radius:8px;border:1px solid #c8202a;background:rgba(200,32,42,.15);color:var(--tx);font-weight:700;cursor:pointer}.sec .wide:disabled{opacity:.4;cursor:not-allowed}#jWait.cl{color:var(--warn)}#jWait.ok{color:var(--ok)}.jb button:disabled{opacity:.35;cursor:not-allowed}#stList .ppl{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}#stList .ppl .pill{max-width:210px}
 .jb{display:flex;gap:10px;margin-top:14px;justify-content:flex-end}
 .jb button{padding:10px 18px;border-radius:8px;border:0;font-weight:800;cursor:pointer;background:var(--btn);color:var(--txt)}
 #jPass{background:#1f9e55;color:#fff}#jFail{background:#c8202a;color:#fff}"""
 FLOW=['LOADER','FLIPPER 1','SCANNER','AOI','FLIPPER 2','UNLOADER']
-js=("<script>\n'use strict';\nwindow.SMT_CFG={shadow:5600,shadowFar:20000,shadowMap:4096,maxDist:22000,esd:10600,contact:[11000,2800]};\n"
+js=("<script>\n'use strict';\nwindow.SMT_CFG={shadow:9000,shadowFar:30000,shadowMap:4096,maxDist:22000,esd:10600,contact:[11000,2800]};\n"
     +rd(os.path.join(D,'common.js')).replace("'use strict';\n","",1)+rd(os.path.join(D,'pcbkit.js'))+rd(os.path.join(D,'handling_parts.js'))+rd(os.path.join(D,'people.js'))+rd(os.path.join(D,'panels.js'))+rd(os.path.join(D,'floor.js'))
     +rd(os.path.join(D,'sort.js')).replace('/*__AOI_MODEL__*/',aoi_part())+"\n</script>")
 def main():
     html=page(dict(title='AOI SORTING LINE — offline sorting of suspect panels · SMT simulation',fn='AOI SORTING LINE',
       sub='Offline automatic sorting line: loader, flipper, scanner, AOI, flipper and unloader.',
-      overlays=[('title','Title',True),('cycle','Cycle time',True),('hud','Line status',True),('log','Event log',True),('hint','Mouse hint',True)],
+      overlays=[('title','Title',True),('cycle','Cycle time',True),('hud','Line status',True),('log','Event log',True),('insets','AOI camera views',True),('hint','Mouse hint',True)],
       specs=[],extra_side=extra,machine_html=mach,flow=FLOW,flow_title='Sorting line',stage_html=stage,toolbar=bar,libs=LIBS,script=js,css=css))
     out=os.path.join(D,'..','v1','index.html');open(out,'w',encoding='utf-8').write(html);print(out,len(html)//1024,'KB')
 
